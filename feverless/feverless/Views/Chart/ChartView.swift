@@ -10,24 +10,29 @@ import UniformTypeIdentifiers
 import WidgetKit
 
 enum ChartTimeRange: String, CaseIterable {
-    case today     = "今天"
-    case yesterday = "昨天"
-    case week      = "7天"
-    case custom    = "自定义"
-    case all       = "全部"
+    case currentEpisode = "本次发烧"
+    case lastEpisode    = "上次发烧"
+    case week           = "7天"
+    case all            = "全部"
+    // Not in allCases iteration; handled via dropdown
+    case yesterday      = "昨天"
+    case custom         = "自定义"
+
+    // Only these are shown as main chips
+    static var mainCases: [ChartTimeRange] { [.currentEpisode, .lastEpisode, .week, .all] }
 
     var dateRange: (start: Date, end: Date) {
         let now = Date()
         let cal = Calendar.current
         switch self {
-        case .today:
-            return (cal.startOfDay(for: now), now)
+        case .currentEpisode, .lastEpisode:
+            return (.distantPast, now) // overridden in ChartView using episode range
+        case .week:
+            return (cal.date(byAdding: .day, value: -7, to: now)!, now)
         case .yesterday:
             let yStart = cal.startOfDay(for: cal.date(byAdding: .day, value: -1, to: now)!)
             let yEnd   = cal.date(byAdding: .day, value: 1, to: yStart)!
             return (yStart, min(yEnd, now))
-        case .week:
-            return (cal.date(byAdding: .day, value: -7, to: now)!, now)
         case .custom:
             return (.distantPast, now) // overridden in ChartView
         case .all:
@@ -37,8 +42,9 @@ enum ChartTimeRange: String, CaseIterable {
 
     var spansMultipleDays: Bool {
         switch self {
-        case .today, .yesterday:    return false
-        case .week, .custom, .all:  return true
+        case .yesterday:            return false
+        case .week, .custom, .all,
+             .currentEpisode, .lastEpisode: return true
         }
     }
 }
@@ -49,7 +55,22 @@ struct ChartView: View {
     @ObservedObject private var catalog = MedicationCatalog.shared
 
     let selectedChild: Child?
-    @State private var timeRange: ChartTimeRange = .today
+
+    // MARK: - View perspective
+    enum ChartPerspective: String, CaseIterable {
+        case temperature = "体温曲线"
+        case trend       = "趋势"
+    }
+    @State private var perspective: ChartPerspective = .temperature
+
+    // MARK: - Trend sub-tab
+    enum TrendTab: String, CaseIterable {
+        case interval = "间隔趋势"
+        case seasonal = "季节趋势"
+    }
+    @State private var trendTab: TrendTab = .interval
+
+    @State private var timeRange: ChartTimeRange = .currentEpisode
     @State private var customStart: Date = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
     @State private var customEnd: Date = Date()
     @State private var showingCustomPicker = false
@@ -74,12 +95,6 @@ struct ChartView: View {
     @State private var selectedIds: Set<UUID> = []
     @State private var showBatchDeleteConfirm: Bool = false
     @State private var openSwipeRowId: UUID? = nil
-
-    private var range: (start: Date, end: Date) {
-        timeRange == .custom
-            ? (Calendar.current.startOfDay(for: customStart), customEnd)
-            : timeRange.dateRange
-    }
 
     /// 实际数据起点："全部"模式 range.start 为 distantPast，改用第一个数据点时间
     private var effectiveRangeStart: Date {
@@ -109,10 +124,39 @@ struct ChartView: View {
         return "\(fmt.string(from: customStart))–\(fmt.string(from: customEnd))"
     }
 
+    private var childRecords: [DataRecord] {
+        guard let child = selectedChild else { return [] }
+        return allRecords.filter { $0.childId == child.id }
+    }
+
+    private var allEpisodes: [FeverEpisode] {
+        FeverEpisodeDetector.allEpisodes(for: childRecords)
+    }
+
     private var feverEpisode: FeverEpisode? {
-        guard let child = selectedChild else { return nil }
-        let records = allRecords.filter { $0.childId == child.id }
-        return FeverEpisodeDetector.currentEpisode(for: records)
+        FeverEpisodeDetector.currentEpisode(for: childRecords)
+    }
+
+    // Range resolved from current timeRange + episode data
+    private var range: (start: Date, end: Date) {
+        let now = Date()
+        switch timeRange {
+        case .currentEpisode:
+            if let ep = allEpisodes.last {
+                return (ep.startDate, ep.endDate ?? now)
+            }
+            return (Calendar.current.date(byAdding: .day, value: -7, to: now)!, now)
+        case .lastEpisode:
+            if allEpisodes.count >= 2 {
+                let ep = allEpisodes[allEpisodes.count - 2]
+                return (ep.startDate, ep.endDate ?? now)
+            }
+            return (Calendar.current.date(byAdding: .day, value: -7, to: now)!, now)
+        case .custom:
+            return (Calendar.current.startOfDay(for: customStart), customEnd)
+        default:
+            return timeRange.dateRange
+        }
     }
 
     // Flattened temperature readings with their parent record timestamps
@@ -131,9 +175,9 @@ struct ChartView: View {
     }
 
     private var tempPoints: [TempPoint] {
-        guard let child = selectedChild else { return [] }
-        return allRecords
-            .filter { $0.childId == child.id && $0.timestamp >= range.start && $0.timestamp <= range.end }
+        guard selectedChild != nil else { return [] }
+        return childRecords
+            .filter { $0.timestamp >= range.start && $0.timestamp <= range.end }
             .flatMap { record in
                 record.temperatures.map { TempPoint(timestamp: record.timestamp, value: $0.value, positionRaw: $0.positionRaw) }
             }
@@ -141,9 +185,9 @@ struct ChartView: View {
     }
 
     private var medPoints: [MedPoint] {
-        guard let child = selectedChild else { return [] }
-        return allRecords
-            .filter { $0.childId == child.id && $0.timestamp >= range.start && $0.timestamp <= range.end }
+        guard selectedChild != nil else { return [] }
+        return childRecords
+            .filter { $0.timestamp >= range.start && $0.timestamp <= range.end }
             .flatMap { record in
                 record.medications.map { MedPoint(timestamp: record.timestamp, medicationNameRaw: $0.medicationNameRaw) }
             }
@@ -153,8 +197,7 @@ struct ChartView: View {
     // 数据量超过阈值时，chart 切换到聚合视图以减少 GPU mark 数量
     private let chartPointThreshold = 80
 
-    private var useSeasonalChart: Bool { axisSpanMonths >= 12 }
-    private var useAggregatedChart: Bool { useSeasonalChart || useMonthlyAggregation || tempPoints.count > chartPointThreshold }
+    private var useAggregatedChart: Bool { useMonthlyAggregation || tempPoints.count > chartPointThreshold }
 
     /// 用于图表渲染的体温点：
     /// - 超过 6 个月 → 每月最高体温
@@ -189,9 +232,9 @@ struct ChartView: View {
         }
     }
 
-    /// 超阈值时每天只保留第一条用药记录；月度聚合及季节性视图不显示用药
+    /// 超阈值时每天只保留第一条用药记录；月度聚合时不显示用药
     private var chartMedPoints: [MedPoint] {
-        if useSeasonalChart || useMonthlyAggregation { return [] }
+        if useMonthlyAggregation { return [] }
         guard useAggregatedChart else { return medPoints }
         let cal = Calendar.current
         var seenDays = Set<Date>()
@@ -201,7 +244,7 @@ struct ChartView: View {
         }
     }
 
-    // MARK: - Seasonal analysis (span > 1 year)
+    // MARK: - Seasonal analysis
 
     private struct SeasonalPoint: Identifiable {
         let id: Int          // 1–12
@@ -211,16 +254,23 @@ struct ChartView: View {
         let totalCalendarDays: Int
     }
 
-    private var seasonalPoints: [SeasonalPoint] {
-        guard let child = selectedChild else { return [] }
-        let cal = Calendar.current
-        let childRecords = allRecords.filter {
-            $0.childId == child.id && $0.timestamp >= range.start && $0.timestamp <= range.end
-        }
-        guard !childRecords.isEmpty else { return [] }
+    /// Returns true if child's full data span is >= 12 months
+    private var seasonalDataAvailable: Bool {
+        guard childRecords.count >= 2 else { return false }
+        let firstDate = childRecords.map { $0.timestamp }.min()!
+        let lastDate  = childRecords.map { $0.timestamp }.max()!
+        let months = Calendar.current.dateComponents([.month], from: firstDate, to: lastDate).month ?? 0
+        return months >= 12
+    }
 
-        let dataStart = childRecords.map { $0.timestamp }.min()!
-        let dataEnd   = childRecords.map { $0.timestamp }.max()!
+    private var seasonalPoints: [SeasonalPoint] {
+        guard !childRecords.isEmpty else { return [] }
+        let cal = Calendar.current
+        // Use ALL child records (not range-filtered) for seasonal analysis
+        let allChildRecords = childRecords
+
+        let dataStart = allChildRecords.map { $0.timestamp }.min()!
+        let dataEnd   = allChildRecords.map { $0.timestamp }.max()!
         let firstYear = cal.component(.year, from: dataStart)
         let lastYear  = cal.component(.year, from: dataEnd)
 
@@ -228,7 +278,7 @@ struct ChartView: View {
         dayFmt.dateFormat = "yyyy-MM-dd"
 
         var feverDaysByMonth = [Int: Set<String>]()
-        for record in childRecords {
+        for record in allChildRecords {
             let hasFever = record.temperatures.contains { temp in
                 TemperaturePositionCatalog.shared.find(temp.positionRaw)
                     .map { temp.value >= $0.feverThreshold } ?? (temp.value >= 37.5)
@@ -264,13 +314,33 @@ struct ChartView: View {
         }
     }
 
+    // MARK: - Interval trend data
+
+    private struct IntervalPoint: Identifiable {
+        let id = UUID()
+        let startDate: Date
+        let intervalDays: Double
+    }
+
+    private var intervalPoints: [IntervalPoint] {
+        let episodes = allEpisodes
+        guard episodes.count >= 2 else { return [] }
+        var result: [IntervalPoint] = []
+        for i in 1..<episodes.count {
+            let gap = episodes[i].startDate.timeIntervalSince(episodes[i - 1].startDate)
+            let days = gap / 86400.0
+            result.append(IntervalPoint(startDate: episodes[i].startDate, intervalDays: days))
+        }
+        return result
+    }
+
     private var combinedRecords: [RecordDisplayItem] {
-        guard let child = selectedChild else { return [] }
-        let childRecords = allRecords.filter {
-            $0.childId == child.id && $0.timestamp >= range.start && $0.timestamp <= range.end
+        guard selectedChild != nil else { return [] }
+        let filtered = childRecords.filter {
+            $0.timestamp >= range.start && $0.timestamp <= range.end
         }
         var items: [RecordDisplayItem] = []
-        for record in childRecords {
+        for record in filtered {
             if let temp = record.temperatures.first, let med = record.medications.first {
                 items.append(.combined(record: record, reading: temp, usage: med))
             } else if let temp = record.temperatures.first {
@@ -286,14 +356,34 @@ struct ChartView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    chartSection
-                    recordsListSection
+                    // MARK: - Top perspective picker
+                    Picker("视角", selection: $perspective) {
+                        ForEach(ChartPerspective.allCases, id: \.self) { p in
+                            Text(p.rawValue).tag(p)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+
+                    if perspective == .temperature {
+                        chartSection
+                        recordsListSection
+                    } else {
+                        trendSection
+                    }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
             .navigationTitle("图表")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                // Fall back to 7-day if no fever episodes
+                if timeRange == .currentEpisode && allEpisodes.isEmpty {
+                    timeRange = .week
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let msg = toastMessage {
                     Text(msg)
@@ -364,6 +454,17 @@ struct ChartView: View {
             .onChange(of: timeRange) { _, _ in
                 isSelecting = false
                 selectedIds = []
+                openSwipeRowId = nil
+            }
+            .onChange(of: perspective) { _, _ in
+                isSelecting = false
+                selectedIds = []
+                openSwipeRowId = nil
+            }
+            .onChange(of: trendTab) { _, _ in
+                isSelecting = false
+                selectedIds = []
+                openSwipeRowId = nil
             }
         }
         .confirmationDialog("确认批量删除", isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
@@ -428,30 +529,60 @@ struct ChartView: View {
                 }
 
                 HStack(spacing: 4) {
-                    ForEach(ChartTimeRange.allCases, id: \.self) { r in
+                    ForEach(ChartTimeRange.mainCases, id: \.self) { r in
+                        let isDisabled: Bool = {
+                            switch r {
+                            case .currentEpisode: return allEpisodes.isEmpty
+                            case .lastEpisode: return allEpisodes.count < 2
+                            default: return false
+                            }
+                        }()
                         Button {
                             timeRange = r
-                            if r == .custom { showingCustomPicker = true }
                         } label: {
-                            if r == .custom {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "calendar").font(.system(size: 10))
-                                    Text(r.rawValue)
-                                }
-                            } else {
-                                Text(r.rawValue)
-                            }
+                            Text(r.rawValue)
                         }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(timeRange == r ? .white : Color.secondary)
+                        .foregroundStyle(
+                            isDisabled ? Color.secondary.opacity(0.4) :
+                            (timeRange == r ? .white : Color.secondary)
+                        )
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
-                                .fill(timeRange == r ? Color.blue : Color.gray.opacity(0.1))
+                                .fill(isDisabled ? Color.gray.opacity(0.05) :
+                                      (timeRange == r ? Color.blue : Color.gray.opacity(0.1)))
                         )
                         .buttonStyle(.plain)
+                        .disabled(isDisabled)
                     }
+
+                    // Dropdown for yesterday/custom
+                    Menu {
+                        Button("昨天") { timeRange = .yesterday }
+                        Button("自定义") { timeRange = .custom; showingCustomPicker = true }
+                    } label: {
+                        let isDropdownSelected = timeRange == .yesterday || timeRange == .custom
+                        HStack(spacing: 3) {
+                            if isDropdownSelected {
+                                Text(timeRange == .custom ? customRangeLabel : timeRange.rawValue)
+                            } else {
+                                Image(systemName: "ellipsis")
+                            }
+                            Image(systemName: "chevron.down").font(.system(size: 8))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isDropdownSelected ? .white : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(isDropdownSelected ? Color.blue : Color.gray.opacity(0.1))
+                        )
+                    }
+                    .buttonStyle(.plain)
+
                     Spacer()
                 }
             }
@@ -462,47 +593,6 @@ struct ChartView: View {
                     systemImage: "chart.line.uptrend.xyaxis",
                     description: Text(timeRange == .all ? "暂无任何体温记录" : "\(timeRange.rawValue)内没有体温记录")
                 )
-                .frame(height: 220)
-            } else if useSeasonalChart {
-                // 季节性发烧规律图：各月份发烧天数占比
-                let maxRatio = seasonalPoints.map { $0.ratio }.max() ?? 0.1
-                Chart {
-                    ForEach(seasonalPoints) { point in
-                        BarMark(
-                            x: .value("月份", point.monthLabel),
-                            yStart: .value("底", 0.0),
-                            yEnd: .value("发烧比例", point.ratio)
-                        )
-                        .foregroundStyle(
-                            point.ratio > 0
-                                ? Color.red.opacity(0.35 + point.ratio / max(maxRatio, 0.01) * 0.55)
-                                : Color.gray.opacity(0.15)
-                        )
-                        .cornerRadius(4)
-                        .annotation(position: .top, spacing: 2) {
-                            if point.feverDays > 0 {
-                                Text("\(Int((point.ratio * 100).rounded()))%")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(Color.red.opacity(0.75))
-                            }
-                        }
-                    }
-                }
-                .chartYScale(domain: 0...(max(maxRatio, 0.05) * 1.35))
-                .chartYAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let v = value.as(Double.self) {
-                                Text("\(Int((v * 100).rounded()))%")
-                                    .font(.caption2)
-                            }
-                        }
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(position: .bottom) { _ in AxisValueLabel().font(.caption2) }
-                }
                 .frame(height: 220)
             } else {
             Chart {
@@ -643,13 +733,6 @@ struct ChartView: View {
             } // end if tempPoints.isEmpty
 
             // Legend
-            if useSeasonalChart {
-                HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color.red.opacity(0.7)).frame(width: 12, height: 12)
-                    Text("有发烧记录的天数占该月总天数的比例").font(.system(size: 10)).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
             HStack(spacing: 16) {
                 HStack(spacing: 4) {
                     Circle().fill(Color.red).frame(width: 7, height: 7)
@@ -669,15 +752,9 @@ struct ChartView: View {
                     Text("正常区间").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
-            } // end legend switch
 
             // 聚合模式提示
-            if useSeasonalChart {
-                Text("数据跨度超过 1 年，显示各月份历史发烧天数占比")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if useAggregatedChart {
+            if useAggregatedChart {
                 Text(useMonthlyAggregation ? "数据跨度超过 3 个月，图表显示每月最高体温" : "数据点较多，图表显示每日最高体温")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -688,6 +765,188 @@ struct ChartView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal)
         .sheet(isPresented: $showingCustomPicker) { customPickerSheet }
+    }
+
+    // MARK: Trend Section
+
+    @ViewBuilder
+    private var trendSection: some View {
+        VStack(spacing: 12) {
+            // Trend sub-tab chips
+            HStack(spacing: 8) {
+                ForEach(TrendTab.allCases, id: \.self) { tab in
+                    let isDisabled: Bool = {
+                        switch tab {
+                        case .interval: return allEpisodes.count < 3
+                        case .seasonal: return !seasonalDataAvailable
+                        }
+                    }()
+                    Button {
+                        trendTab = tab
+                    } label: {
+                        Text(tab.rawValue)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(
+                        isDisabled ? Color.secondary.opacity(0.4) :
+                        (trendTab == tab ? .white : Color.secondary)
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(isDisabled ? Color.gray.opacity(0.05) :
+                                  (trendTab == tab ? Color.blue : Color.gray.opacity(0.1)))
+                    )
+                    .buttonStyle(.plain)
+                    .disabled(isDisabled)
+                }
+                Spacer()
+            }
+            .padding(.horizontal)
+
+            switch trendTab {
+            case .interval:
+                intervalTrendCard
+            case .seasonal:
+                seasonalTrendCard
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var intervalTrendCard: some View {
+        let points = intervalPoints
+        VStack(alignment: .leading, spacing: 12) {
+            Text("发烧间隔趋势")
+                .font(.system(size: 15, weight: .bold))
+
+            if allEpisodes.count < 3 {
+                ContentUnavailableView(
+                    "数据不足",
+                    systemImage: "chart.line.uptrend.xyaxis",
+                    description: Text("至少需要 3 次发烧记录才能分析间隔趋势")
+                )
+                .frame(height: 220)
+            } else {
+                Chart {
+                    ForEach(points) { point in
+                        LineMark(
+                            x: .value("日期", point.startDate),
+                            y: .value("间隔(天)", point.intervalDays)
+                        )
+                        .foregroundStyle(Color.orange)
+                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .interpolationMethod(.catmullRom)
+
+                        PointMark(
+                            x: .value("日期", point.startDate),
+                            y: .value("间隔(天)", point.intervalDays)
+                        )
+                        .foregroundStyle(Color.orange)
+                        .symbolSize(50)
+                        .annotation(position: .top, spacing: 4) {
+                            Text(String(format: "%.1f天", point.intervalDays))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Color.orange.opacity(0.85))
+                        }
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) {
+                                Text(String(format: "%.0f天", v)).font(.caption2)
+                            }
+                        }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                        AxisGridLine()
+                        AxisValueLabel(format: .dateTime.month().day())
+                    }
+                }
+                .chartPlotStyle { $0.padding(.top, 20) }
+                .frame(height: 220)
+
+                Text("X轴为每次发烧的起始日期，Y轴为距上次发烧的间隔天数")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal)
+    }
+
+    @ViewBuilder
+    private var seasonalTrendCard: some View {
+        let points = seasonalPoints
+        let maxRatio = points.map { $0.ratio }.max() ?? 0.1
+        VStack(alignment: .leading, spacing: 12) {
+            Text("季节趋势")
+                .font(.system(size: 15, weight: .bold))
+
+            if !seasonalDataAvailable {
+                ContentUnavailableView(
+                    "数据不足",
+                    systemImage: "calendar",
+                    description: Text("数据跨度需要达到 12 个月才能分析季节趋势")
+                )
+                .frame(height: 220)
+            } else {
+                Chart {
+                    ForEach(points) { point in
+                        BarMark(
+                            x: .value("月份", point.monthLabel),
+                            yStart: .value("底", 0.0),
+                            yEnd: .value("发烧比例", point.ratio)
+                        )
+                        .foregroundStyle(
+                            point.ratio > 0
+                                ? Color.red.opacity(0.35 + point.ratio / max(maxRatio, 0.01) * 0.55)
+                                : Color.gray.opacity(0.15)
+                        )
+                        .cornerRadius(4)
+                        .annotation(position: .top, spacing: 2) {
+                            if point.feverDays > 0 {
+                                Text("\(Int((point.ratio * 100).rounded()))%")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(Color.red.opacity(0.75))
+                            }
+                        }
+                    }
+                }
+                .chartYScale(domain: 0...(max(maxRatio, 0.05) * 1.35))
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) {
+                                Text("\(Int((v * 100).rounded()))%").font(.caption2)
+                            }
+                        }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(position: .bottom) { _ in AxisValueLabel().font(.caption2) }
+                }
+                .frame(height: 220)
+
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.red.opacity(0.7)).frame(width: 12, height: 12)
+                    Text("有发烧记录的天数占该月总天数的比例").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal)
     }
 
     // MARK: Month grouping
