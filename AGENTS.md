@@ -2,6 +2,10 @@
 
 一款 SwiftUI/SwiftData iOS 应用，专为凌晨三点追踪儿童发烧和用药而设计。支持多儿童档案、体温记录、用药安全检查、CloudKit iCloud 同步及主屏 Widget。
 
+## 沟通语言
+
+始终用中文回答用户。
+
 ## 构建与测试
 
 通过 Xcode 或 `xcodebuild` 构建和测试。
