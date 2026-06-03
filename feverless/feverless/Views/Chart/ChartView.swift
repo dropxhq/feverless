@@ -124,17 +124,51 @@ struct ChartView: View {
         return "\(fmt.string(from: customStart))–\(fmt.string(from: customEnd))"
     }
 
-    private var childRecords: [DataRecord] {
-        guard let child = selectedChild else { return [] }
-        return allRecords.filter { $0.childId == child.id }
-    }
+    private var childRecords: [DataRecord] { ensureCache().childRecords }
 
-    private var allEpisodes: [FeverEpisode] {
-        FeverEpisodeDetector.allEpisodes(for: childRecords)
-    }
+    private var allEpisodes: [FeverEpisode] { ensureCache().episodes }
 
-    private var feverEpisode: FeverEpisode? {
-        FeverEpisodeDetector.currentEpisode(for: childRecords)
+    private var feverEpisode: FeverEpisode? { ensureCache().current }
+
+    // MARK: - Episode cache
+    // childRecords/allEpisodes/feverEpisode 原为计算属性，单次 body 渲染会被访问 ~30 次，
+    // 每次都全量遍历记录的 temperatures 关系（SwiftData faulting）+ 排序 + 分组，
+    // 大数据量下导致点击档位时主线程卡死。此处按廉价签名（id+timestamp）memoize，
+    // 仅在数据变化时重算一次。引用类型字段变更不触发 @State 失效，故不会引起重渲染循环。
+    private final class EpisodeCache {
+        var signature: Int?
+        var childRecords: [DataRecord] = []
+        var episodes: [FeverEpisode] = []
+        var current: FeverEpisode?
+    }
+    @State private var episodeCache = EpisodeCache()
+
+    @discardableResult
+    private func ensureCache() -> EpisodeCache {
+        guard let child = selectedChild else {
+            if episodeCache.signature != 0 {
+                episodeCache.signature = 0
+                episodeCache.childRecords = []
+                episodeCache.episodes = []
+                episodeCache.current = nil
+            }
+            return episodeCache
+        }
+        var hasher = Hasher()
+        var recs: [DataRecord] = []
+        recs.reserveCapacity(allRecords.count)
+        for r in allRecords where r.childId == child.id {
+            recs.append(r)
+            hasher.combine(r.id)
+            hasher.combine(r.timestamp)
+        }
+        let sig = hasher.finalize()
+        if episodeCache.signature == sig { return episodeCache }
+        episodeCache.signature = sig
+        episodeCache.childRecords = recs
+        episodeCache.episodes = FeverEpisodeDetector.allEpisodes(for: recs)
+        episodeCache.current = FeverEpisodeDetector.currentEpisode(for: recs)
+        return episodeCache
     }
 
     // Range resolved from current timeRange + episode data
@@ -176,8 +210,9 @@ struct ChartView: View {
 
     private var tempPoints: [TempPoint] {
         guard selectedChild != nil else { return [] }
+        let r = range
         return childRecords
-            .filter { $0.timestamp >= range.start && $0.timestamp <= range.end }
+            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
             .flatMap { record in
                 record.temperatures.map { TempPoint(timestamp: record.timestamp, value: $0.value, positionRaw: $0.positionRaw) }
             }
@@ -186,8 +221,9 @@ struct ChartView: View {
 
     private var medPoints: [MedPoint] {
         guard selectedChild != nil else { return [] }
+        let r = range
         return childRecords
-            .filter { $0.timestamp >= range.start && $0.timestamp <= range.end }
+            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
             .flatMap { record in
                 record.medications.map { MedPoint(timestamp: record.timestamp, medicationNameRaw: $0.medicationNameRaw) }
             }
@@ -334,10 +370,22 @@ struct ChartView: View {
         return result
     }
 
+    /// 间隔趋势 Y 轴上限：数据最大值留 35% 余量（给顶部数值标注留白，替代 chartPlotStyle 顶部 padding），最低 10 天
+    private var intervalYMax: Double {
+        max((intervalPoints.map(\.intervalDays).max() ?? 10) * 1.35, 10)
+    }
+
+    /// 间隔趋势 Y 轴刻度步长：保证大约 4 个刻度，并向上取整到 10 的倍数，使 “0天” 锚定在底部
+    private var intervalYStep: Double {
+        let raw = intervalYMax / 4
+        return max(10, (raw / 10).rounded(.up) * 10)
+    }
+
     private var combinedRecords: [RecordDisplayItem] {
         guard selectedChild != nil else { return [] }
+        let r = range
         let filtered = childRecords.filter {
-            $0.timestamp >= range.start && $0.timestamp <= range.end
+            $0.timestamp >= r.start && $0.timestamp <= r.end
         }
         var items: [RecordDisplayItem] = []
         for record in filtered {
@@ -666,6 +714,7 @@ struct ChartView: View {
                 }
             }
             .chartYScale(domain: yDomain)
+            .chartXScale(domain: xDomain)
             .chartYAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { value in
                     AxisGridLine()
@@ -838,7 +887,9 @@ struct ChartView: View {
                         )
                         .foregroundStyle(Color.orange)
                         .lineStyle(StrokeStyle(lineWidth: 2))
-                        .interpolationMethod(.catmullRom)
+                        // 必须用 linear：catmullRom 样条在尖锐波谷（如 39→18→66 天）处会
+                        // 向下过冲，使曲线跌破 y=0 轴。linear 保证连线不低于相邻数据点。
+                        .interpolationMethod(.linear)
 
                         PointMark(
                             x: .value("日期", point.startDate),
@@ -853,8 +904,12 @@ struct ChartView: View {
                         }
                     }
                 }
+                // 下限固定为 0，配合 linear 插值确保曲线不会渲染到 y=0 轴下方
+                .chartYScale(domain: 0...intervalYMax)
                 .chartYAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    // 用 stride 显式从 0 起步打刻度，保证 “0天” 一定落在绘图区最底部，
+                    // 而非被 .automatic 选出的“整数刻度”顶到底部上方，造成数据点看似跌破 0。
+                    AxisMarks(values: Array(stride(from: 0, through: intervalYMax, by: intervalYStep))) { value in
                         AxisGridLine()
                         AxisValueLabel {
                             if let v = value.as(Double.self) {
@@ -866,10 +921,9 @@ struct ChartView: View {
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                         AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month().day())
+                        AxisValueLabel(format: .dateTime.year(.twoDigits).month().day())
                     }
                 }
-                .chartPlotStyle { $0.padding(.top, 20) }
                 .frame(height: 220)
 
                 Text("X轴为每次发烧的起始日期，Y轴为距上次发烧的间隔天数")
@@ -1001,6 +1055,17 @@ struct ChartView: View {
         let lo = (vals.min() ?? 36.0) - 0.5
         let hi = (vals.max() ?? 39.0) + 0.5
         return min(lo, 35.5)...max(hi, 38.5)
+    }
+
+    /// X 轴时间域：当病程仅含单点（start==end，如只有一条记录的"上次发烧"）时，
+    /// 域宽度为 0 会导致 Swift Charts 陷入无限布局循环（CPU 100% 卡死）。
+    /// 此处保证域至少有半小时宽度。
+    private var xDomain: ClosedRange<Date> {
+        let lo = effectiveRangeStart
+        let hi = range.end
+        if hi > lo { return lo...hi }
+        let pad: TimeInterval = 1800
+        return lo.addingTimeInterval(-pad)...lo.addingTimeInterval(pad)
     }
 
     // MARK: Records List
