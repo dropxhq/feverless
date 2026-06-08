@@ -96,6 +96,12 @@ struct ChartView: View {
     @State private var showBatchDeleteConfirm: Bool = false
     @State private var openSwipeRowId: UUID? = nil
 
+    // Chart tap-to-detail selection
+    @State private var selectedSeasonalMonth: String?
+    @State private var selectedIntervalDate: Date?
+    @State private var selectedTempDate: Date?
+    @State private var highlightedRecordId: UUID?
+
     /// 实际数据起点："全部"模式 range.start 为 distantPast，改用第一个数据点时间
     private var effectiveRangeStart: Date {
         range.start == .distantPast ? (tempPoints.first?.timestamp ?? Date()) : range.start
@@ -400,8 +406,156 @@ struct ChartView: View {
         return items.sorted { $0.date > $1.date }
     }
 
+    private func recordHasFever(_ record: DataRecord) -> Bool {
+        record.temperatures.contains { temp in
+            TemperaturePositionCatalog.shared.find(temp.positionRaw)
+                .map { temp.value >= $0.feverThreshold } ?? (temp.value >= 37.5)
+        }
+    }
+
+    private func recordsToDisplayItems(_ records: [DataRecord]) -> [RecordDisplayItem] {
+        var items: [RecordDisplayItem] = []
+        for record in records {
+            if let temp = record.temperatures.first, let med = record.medications.first {
+                items.append(.combined(record: record, reading: temp, usage: med))
+            } else if let temp = record.temperatures.first {
+                items.append(.temperature(record: record, reading: temp))
+            } else if let med = record.medications.first {
+                items.append(.medication(record: record, usage: med))
+            }
+        }
+        return items
+    }
+
+    private func groupRecordsByYearMonth(_ items: [RecordDisplayItem]) -> [MonthGroup] {
+        let cal = Calendar.current
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy年M月"
+        var groups: [MonthGroup] = []
+        var indexMap: [String: Int] = [:]
+        for item in items {
+            let comps = cal.dateComponents([.year, .month], from: item.date)
+            let key = String(format: "%04d-%02d", comps.year!, comps.month!)
+            if let idx = indexMap[key] {
+                let g = groups[idx]
+                groups[idx] = MonthGroup(id: g.id, header: g.header, items: g.items + [item])
+            } else {
+                indexMap[key] = groups.count
+                groups.append(MonthGroup(id: key, header: fmt.string(from: item.date), items: [item]))
+            }
+        }
+        return groups
+    }
+
+    private func nearestIntervalPointDate(to date: Date) -> Date? {
+        intervalPoints.min {
+            abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date))
+        }?.startDate
+    }
+
+    private var selectedIntervalEpisode: FeverEpisode? {
+        guard let date = selectedIntervalDate,
+              let snapped = nearestIntervalPointDate(to: date) else { return nil }
+        return allEpisodes.first { $0.startDate == snapped }
+    }
+
+    private var selectedIntervalRecords: [RecordDisplayItem] {
+        guard let ep = selectedIntervalEpisode else { return [] }
+        let end = ep.endDate ?? Date()
+        let filtered = childRecords
+            .filter { $0.timestamp >= ep.startDate && $0.timestamp <= end }
+            .sorted { $0.timestamp > $1.timestamp }
+        return recordsToDisplayItems(filtered)
+    }
+
+    private var selectedSeasonalRecords: [RecordDisplayItem] {
+        guard let month = seasonalPoints.first(where: { $0.monthLabel == selectedSeasonalMonth })?.id else {
+            return []
+        }
+        let cal = Calendar.current
+        let filtered = childRecords
+            .filter { cal.component(.month, from: $0.timestamp) == month && recordHasFever($0) }
+            .sorted { $0.timestamp > $1.timestamp }
+        return recordsToDisplayItems(filtered)
+    }
+
+    private var selectedSeasonalGroupedRecords: [MonthGroup] {
+        groupRecordsByYearMonth(selectedSeasonalRecords)
+    }
+
+    private func resolvedTempRecordId(for selectedDate: Date) -> UUID? {
+        guard let snappedPoint = chartTempPoints.min(by: {
+            abs($0.timestamp.timeIntervalSince(selectedDate)) < abs($1.timestamp.timeIntervalSince(selectedDate))
+        }) else { return nil }
+
+        let cal = Calendar.current
+        let r = range
+
+        if useMonthlyAggregation {
+            let comps = cal.dateComponents([.year, .month], from: snappedPoint.timestamp)
+            return childRecords
+                .filter {
+                    let rc = cal.dateComponents([.year, .month], from: $0.timestamp)
+                    return rc.year == comps.year && rc.month == comps.month
+                }
+                .sorted { $0.timestamp < $1.timestamp }
+                .first?.id
+        }
+
+        if useAggregatedChart {
+            let day = cal.startOfDay(for: snappedPoint.timestamp)
+            return childRecords
+                .filter { cal.isDate($0.timestamp, inSameDayAs: day) }
+                .sorted { $0.timestamp < $1.timestamp }
+                .first?.id
+        }
+
+        return childRecords
+            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
+            .min {
+                abs($0.timestamp.timeIntervalSince(snappedPoint.timestamp))
+                < abs($1.timestamp.timeIntervalSince(snappedPoint.timestamp))
+            }?.id
+    }
+
+    private func clearChartSelections() {
+        selectedSeasonalMonth = nil
+        selectedIntervalDate = nil
+        selectedTempDate = nil
+        highlightedRecordId = nil
+    }
+
+    /// chartXSelection 点击空白或重复点击会传 nil；忽略 nil，保持展示直到选中下一个数据点
+    private var stickySeasonalSelection: Binding<String?> {
+        Binding(
+            get: { selectedSeasonalMonth },
+            set: { if let value = $0 { selectedSeasonalMonth = value } }
+        )
+    }
+
+    private var stickyIntervalSelection: Binding<Date?> {
+        Binding(
+            get: { selectedIntervalDate },
+            set: { if let value = $0 { selectedIntervalDate = value } }
+        )
+    }
+
+    private var stickyTempSelection: Binding<Date?> {
+        Binding(
+            get: { selectedTempDate },
+            set: { if let value = $0 { selectedTempDate = value } }
+        )
+    }
+
+    private func rowHighlightBackground(isMultiSelected: Bool, recordId: UUID) -> Color {
+        if isMultiSelected { return Color.blue.opacity(0.06) }
+        if highlightedRecordId == recordId { return Color.orange.opacity(0.12) }
+        return Color.clear
+    }
+
     var body: some View {
         NavigationStack {
+            ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(spacing: 16) {
                     // MARK: - Top perspective picker
@@ -423,6 +577,29 @@ struct ChartView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+            }
+            .onChange(of: selectedTempDate) { _, newValue in
+                guard perspective == .temperature, let newValue else { return }
+                if let snapped = chartTempPoints.min(by: {
+                    abs($0.timestamp.timeIntervalSince(newValue)) < abs($1.timestamp.timeIntervalSince(newValue))
+                })?.timestamp, abs(snapped.timeIntervalSince(newValue)) > 60 {
+                    selectedTempDate = snapped
+                    return
+                }
+                if let recordId = resolvedTempRecordId(for: newValue) {
+                    highlightedRecordId = recordId
+                    withAnimation {
+                        scrollProxy.scrollTo(recordId, anchor: .center)
+                    }
+                }
+            }
+            .onChange(of: selectedIntervalDate) { _, newValue in
+                guard let newValue else { return }
+                if let snapped = nearestIntervalPointDate(to: newValue),
+                   abs(snapped.timeIntervalSince(newValue)) > 60 {
+                    selectedIntervalDate = snapped
+                }
+            }
             }
             .navigationTitle("图表")
             .navigationBarTitleDisplayMode(.inline)
@@ -503,21 +680,24 @@ struct ChartView: View {
                 isSelecting = false
                 selectedIds = []
                 openSwipeRowId = nil
+                clearChartSelections()
             }
             .onChange(of: perspective) { _, _ in
                 isSelecting = false
                 selectedIds = []
                 openSwipeRowId = nil
+                clearChartSelections()
             }
             .onChange(of: trendTab) { _, _ in
                 isSelecting = false
                 selectedIds = []
                 openSwipeRowId = nil
+                clearChartSelections()
             }
         }
         .confirmationDialog("确认批量删除", isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
             Button("删除 \(selectedIds.count) 条记录", role: .destructive) {
-                deleteBatch(from: combinedRecords)
+                deleteBatch()
             }
             Button("取消", role: .cancel) {}
         }
@@ -778,6 +958,7 @@ struct ChartView: View {
                 }
             }
             .chartPlotStyle { $0.padding(.top, 26) }  // 为顶部 annotation 预留空间，防止溢出到按钮行
+            .chartXSelection(value: stickyTempSelection)
             .frame(height: 220)
             } // end if tempPoints.isEmpty
 
@@ -857,8 +1038,21 @@ struct ChartView: View {
             switch trendTab {
             case .interval:
                 intervalTrendCard
+                if selectedIntervalDate != nil {
+                    trendSelectedRecordsSection(
+                        groups: groupRecordsByYearMonth(selectedIntervalRecords),
+                        emptyMessage: "无对应记录"
+                    )
+                }
             case .seasonal:
                 seasonalTrendCard
+                if let month = selectedSeasonalMonth {
+                    let selectedPoint = seasonalPoints.first { $0.monthLabel == month }
+                    trendSelectedRecordsSection(
+                        groups: selectedSeasonalGroupedRecords,
+                        emptyMessage: selectedPoint?.feverDays == 0 ? "该月无发烧记录" : "无对应记录"
+                    )
+                }
             }
         }
         .padding(.vertical, 8)
@@ -924,6 +1118,7 @@ struct ChartView: View {
                         AxisValueLabel(format: .dateTime.year(.twoDigits).month().day())
                     }
                 }
+                .chartXSelection(value: stickyIntervalSelection)
                 .frame(height: 220)
 
                 Text("X轴为每次发烧的起始日期，Y轴为距上次发烧的间隔天数")
@@ -961,9 +1156,11 @@ struct ChartView: View {
                             yEnd: .value("发烧比例", point.ratio)
                         )
                         .foregroundStyle(
-                            point.ratio > 0
-                                ? Color.red.opacity(0.35 + point.ratio / max(maxRatio, 0.01) * 0.55)
-                                : Color.gray.opacity(0.15)
+                            selectedSeasonalMonth == point.monthLabel
+                                ? Color.red
+                                : (point.ratio > 0
+                                    ? Color.red.opacity(0.35 + point.ratio / max(maxRatio, 0.01) * 0.55)
+                                    : Color.gray.opacity(0.15))
                         )
                         .cornerRadius(4)
                         .annotation(position: .top, spacing: 2) {
@@ -989,6 +1186,7 @@ struct ChartView: View {
                 .chartXAxis {
                     AxisMarks(position: .bottom) { _ in AxisValueLabel().font(.caption2) }
                 }
+                .chartXSelection(value: stickySeasonalSelection)
                 .frame(height: 220)
 
                 HStack(spacing: 4) {
@@ -1071,6 +1269,76 @@ struct ChartView: View {
     // MARK: Records List
 
     @ViewBuilder
+    private func trendSelectedRecordsSection(groups: [MonthGroup], emptyMessage: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("对应记录")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if isSelecting {
+                    let allVisible = groups.flatMap(\.items).map(\.id)
+                    let allSelected = !allVisible.isEmpty && allVisible.allSatisfy { selectedIds.contains($0) }
+                    Button(allSelected ? "取消全选" : "全选") {
+                        if allSelected {
+                            selectedIds.subtract(allVisible)
+                        } else {
+                            selectedIds.formUnion(allVisible)
+                        }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.blue)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+
+            if groups.isEmpty {
+                Text(emptyMessage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .padding(.bottom, 12)
+            } else {
+                ForEach(groups) { group in
+                    if groups.count > 1 {
+                        HStack {
+                            Text(group.header)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if isSelecting {
+                                Button("全选本组") {
+                                    selectedIds.formUnion(group.items.map(\.id))
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.blue)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .background(Color(.systemGroupedBackground).opacity(0.6))
+                    }
+
+                    ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                        chartRecordRow(
+                            item,
+                            isLast: index == group.items.count - 1 && group.id == groups.last?.id
+                        )
+                    }
+
+                    if group.id != groups.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal)
+    }
+
+    @ViewBuilder
     private var recordsListSection: some View {
         let groups = groupedRecords
         if !groups.isEmpty {
@@ -1122,6 +1390,7 @@ struct ChartView: View {
 
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
                         chartRecordRow(item, isLast: index == group.items.count - 1 && group.id == groups.last?.id)
+                            .id(item.id)
                     }
 
                     if group.id != groups.last?.id {
@@ -1159,7 +1428,7 @@ struct ChartView: View {
             }
             .padding(.vertical, 10)
             .padding(.horizontal)
-            .background(isSelected ? Color.blue.opacity(0.06) : Color.clear)
+            .background(rowHighlightBackground(isMultiSelected: isSelected, recordId: record.id))
             .contentShape(Rectangle())
             .onTapGesture {
                 if openSwipeRowId != nil {
@@ -1328,8 +1597,8 @@ struct ChartView: View {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func deleteBatch(from items: [RecordDisplayItem]) {
-        let toDelete = items.filter { selectedIds.contains($0.id) }.map(\.record)
+    private func deleteBatch() {
+        let toDelete = childRecords.filter { selectedIds.contains($0.id) }
         for record in toDelete { modelContext.delete(record) }
         try? modelContext.save()
         WidgetCenter.shared.reloadAllTimelines()
