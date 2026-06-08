@@ -417,9 +417,10 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
+                .background(Color.red, in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.plain)
-            .background(Color.red, in: RoundedRectangle(cornerRadius: 14))
 
             Button {
                 if let child = selectedChild {
@@ -435,9 +436,10 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
+                .background(Color.blue, in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.plain)
-            .background(Color.blue, in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
