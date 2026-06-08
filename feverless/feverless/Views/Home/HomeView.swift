@@ -495,11 +495,11 @@ struct HomeView: View {
 
                 switch item {
                 case .temperature(_, let reading):
-                    tempRowContent(reading: reading, timestamp: record.timestamp, useRelative: true)
+                    tempRowContent(reading: reading, timestamp: record.timestamp, useRelative: false)
                 case .medication(_, let usage):
-                    medRowContent(usage: usage, timestamp: record.timestamp, useRelative: true)
+                    medRowContent(usage: usage, timestamp: record.timestamp, useRelative: false)
                 case .combined(_, let reading, let usage):
-                    combinedRowContent(reading: reading, usage: usage, timestamp: record.timestamp, useRelative: true)
+                    combinedRowContent(reading: reading, usage: usage, timestamp: record.timestamp, useRelative: false)
                 }
             }
             .padding(.horizontal, 16)
