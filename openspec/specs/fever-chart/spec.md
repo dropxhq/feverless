@@ -1,4 +1,10 @@
-## ADDED Requirements
+# 体温图表
+
+## Purpose
+
+展示儿童的体温变化、用药时间、发烧间隔和季节分布。用户可按时间范围查看体温曲线，并从图表定位到对应的体温与用药记录，便于回顾发烧病程。
+
+## Requirements
 
 ### Requirement: 体温趋势折线图
 图表页 SHALL 使用 Swift Charts 渲染当前发烧周期内的体温折线图。数据源改为查询 `DataRecord`，遍历 `DataRecord.temperatures` 展开 `TemperatureReading` 作为图表点；Y 轴参考线（37.0°C）和发烧阈值线通过 `TemperaturePositionCatalog` 动态获取（默认腋下阈值 37.5°C）。
@@ -12,6 +18,7 @@
 - **THEN** 展示空状态占位图
 
 ---
+
 ### Requirement: 用药标记
 图表页 SHALL 在折线图上用 `RuleMark`（竖线）标注每次用药时间。数据源改为遍历 `DataRecord.medications`，取父 `DataRecord.timestamp` 作为标注时间；颜色通过 `MedicationCatalog.shared.findByCanonicalName()` 查找（布洛芬黄色、对乙酰氨基酚蓝色，其他灰色）。
 
@@ -20,6 +27,7 @@
 - **THEN** 对应 timestamp 出现黄色竖线标注
 
 ---
+
 ### Requirement: 时间范围筛选
 体温曲线视角 SHALL 提供区间筛选档，主档位为"本次发烧 / 上次发烧 / 7天 / 全部"，默认"本次发烧"（无发烧史时回退到"7天"）；"昨天 / 自定义"收纳进下拉菜单。日历档（7天/全部/昨天/自定义）按日历区间筛选，病程档（本次/上次发烧）按发烧病程区间筛选。
 
@@ -32,13 +40,15 @@
 - **THEN** 图表展示昨天的记录
 
 ### Requirement: 记录明细列表
-图表页 SHALL 在图表下方展示当前时间范围内的所有 DataRecord，按 timestamp 倒序排列。每个 DataRecord 可展开显示其所有 TemperatureReading 和 MedicationUsage。测量方式显示 `TemperatureReading.positionRaw`（即 canonicalName，如"腋下"）。
+图表页 SHALL 在体温曲线视角的图表下方展示当前时间范围内的所有 DataRecord，按 timestamp 倒序排列。记录 SHALL 先按「年月」分组、再在月内按「日」分组；月内同一天的记录归入同一日分组。每个 DataRecord 可展开显示其所有 TemperatureReading 和 MedicationUsage。测量方式显示 `TemperatureReading.positionRaw`（即 canonicalName，如"腋下"）。当记录归属于日分组头之下时，记录行的时间显示 SHALL 简化为仅时刻（日期由日分组头承载）。
 
 #### Scenario: 展示含多体温的记录
 - **WHEN** DataRecord 包含两个 TemperatureReading
-- **THEN** 记录行展示"腋下 38.0°C · 额温 37.8°C · 10:30"
+- **THEN** 记录行展示"腋下 38.0°C · 额温 37.8°C"，时间显示为时刻"10:30"
 
----
+#### Scenario: 按日分组
+- **WHEN** 某月内 5 月 31 日有 2 条记录、5 月 30 日有 1 条记录
+- **THEN** 列表在该月下出现「5月31日」「5月30日」两个日分组头，记录行按日归入对应分组、整体按时间倒序
 
 ### Requirement: 分析视角分层
 图表页 SHALL 在顶部提供分段控制器（`Picker(.segmented)`）切换"体温曲线 / 趋势"两个分析视角，默认"体温曲线"。区间筛选档与记录明细列表 SHALL 仅在"体温曲线"视角显示；"趋势"视角 SHALL 隐藏区间筛选档与常驻记录明细列表，但当用户在趋势图表中选中某个数据点时，SHALL 在该图表正下方就地展开对应记录的 inline 明细卡片。
@@ -144,3 +154,40 @@
 #### Scenario: 聚合模式下定位
 - **WHEN** 图表处于每日/每月聚合模式，用户点击某聚合点
 - **THEN** 列表定位到该聚合桶时间范围内的首条记录
+
+### Requirement: 记录明细 sticky 月份头
+体温曲线视角的记录明细 SHALL 在跨多个月时为每个月份分组提供吸顶（sticky）月份头。上滑滚动时，体温折线图、视角分段控制器与区间筛选档 SHALL 一起滚走，当前月份头 SHALL 钉在列表顶部，直到下一个月份头将其顶替。月份头吸顶 SHALL 在不破坏既有「图表点击数据点 → 滚动定位到对应记录行」能力的前提下实现（保持单一滚动容器）。
+
+#### Scenario: 月份头吸顶
+- **WHEN** 区间档为「全部」且记录跨越 2026年5月 与 2026年4月，用户上滑使图表滚出可视区
+- **THEN** 「2026年5月」月份头钉在列表顶部；继续上滑至 4 月记录时，「2026年4月」头将「2026年5月」头顶替
+
+#### Scenario: 短区间不显示月份头
+- **WHEN** 区间档为「本次发烧」「上次发烧」「7天」或「昨天」且记录未跨多个月
+- **THEN** 记录明细不显示 sticky 月份头
+
+#### Scenario: 不破坏图表点击定位
+- **WHEN** 在含 sticky 月份头的列表上，用户点击体温折线图上的某个数据点
+- **THEN** 列表仍滚动定位到对应记录行并高亮，定位结果不被 pinned 月份头遮挡
+
+### Requirement: 月份筛选联动 X 轴
+体温曲线视角的 sticky 月份头 SHALL 兼作月份筛选入口：点击月份头 SHALL 弹出菜单，菜单包含「全部」与当前父区间内各可用月份。选中某月后，体温折线图的 X 轴与记录明细列表 SHALL 同时收窄到该自然月 `[月初, min(下月初, now)]`；选中「全部」SHALL 恢复为区间档主导的范围。收窄到单月后，月份头 SHALL 仍显示且可继续切换月份或选择「全部」。切换分析视角或区间筛选档 SHALL 重置月份筛选为「全部」。
+
+#### Scenario: 选月收窄图表与列表
+- **WHEN** 区间档为「全部」，用户点击「2026年5月」月份头并在菜单中选择「2026年4月」
+- **THEN** 体温折线图 X 轴收窄为 2026年4月，记录明细仅展示 2026年4月的记录
+
+#### Scenario: 单月态切回全部
+- **WHEN** 当前已筛选为单月，用户点击月份头并选择「全部」
+- **THEN** 图表与列表恢复为区间档对应的完整范围，月份头按多月规则显示
+
+#### Scenario: 切换视角重置月份筛选
+- **WHEN** 用户已筛选某月后切换到「趋势」视角或更改区间档
+- **THEN** 月份筛选重置为「全部」
+
+### Requirement: 月份筛选仅限体温曲线视角
+月份筛选与 sticky 月份头 SHALL 仅在体温曲线视角生效。趋势视角（间隔趋势 / 季节趋势）的下钻 inline「对应记录」卡片 SHALL 不引入 sticky 月份头与月份筛选，保持既有展示与交互。
+
+#### Scenario: 趋势视角不出现月份筛选
+- **WHEN** 用户切换到「趋势」视角并选中某个数据点展开「对应记录」卡片
+- **THEN** 该卡片不显示 sticky 月份头，也不提供月份筛选入口

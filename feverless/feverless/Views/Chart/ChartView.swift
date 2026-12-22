@@ -102,6 +102,8 @@ struct ChartView: View {
     @State private var selectedTempDate: Date?
     @State private var highlightedRecordId: UUID?
 
+    @State private var selectedMonth: Date?
+
     /// 实际数据起点："全部"模式 range.start 为 distantPast，改用第一个数据点时间
     private var effectiveRangeStart: Date {
         range.start == .distantPast ? (tempPoints.first?.timestamp ?? Date()) : range.start
@@ -178,7 +180,7 @@ struct ChartView: View {
     }
 
     // Range resolved from current timeRange + episode data
-    private var range: (start: Date, end: Date) {
+    private var parentRange: (start: Date, end: Date) {
         let now = Date()
         switch timeRange {
         case .currentEpisode:
@@ -199,6 +201,38 @@ struct ChartView: View {
         }
     }
 
+    private var selectedMonthInterval: DateInterval? {
+        guard perspective == .temperature, let selectedMonth else { return nil }
+        return Calendar.current.dateInterval(of: .month, for: selectedMonth)
+    }
+
+    private var range: (start: Date, end: Date) {
+        if let month = selectedMonthInterval {
+            return (month.start, min(month.end, Date()))
+        }
+        return parentRange
+    }
+
+    private var recordsInRange: [DataRecord] {
+        let bounds = range
+        let nextMonthStart = selectedMonthInterval?.end
+        return childRecords.filter { record in
+            let timestamp = record.timestamp
+            return timestamp >= bounds.start && timestamp <= bounds.end && timestamp != nextMonthStart
+        }
+    }
+
+    private var availableMonths: [Date] {
+        let bounds = parentRange
+        let calendar = Calendar.current
+        let months = childRecords.compactMap { record -> Date? in
+            guard record.timestamp >= bounds.start, record.timestamp <= bounds.end,
+                  !record.temperatures.isEmpty || !record.medications.isEmpty else { return nil }
+            return calendar.dateInterval(of: .month, for: record.timestamp)?.start
+        }
+        return Set(months).sorted(by: >)
+    }
+
     // Flattened temperature readings with their parent record timestamps
     private struct TempPoint: Identifiable {
         let id = UUID()
@@ -215,10 +249,7 @@ struct ChartView: View {
     }
 
     private var tempPoints: [TempPoint] {
-        guard selectedChild != nil else { return [] }
-        let r = range
-        return childRecords
-            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
+        recordsInRange
             .flatMap { record in
                 record.temperatures.map { TempPoint(timestamp: record.timestamp, value: $0.value, positionRaw: $0.positionRaw) }
             }
@@ -226,10 +257,7 @@ struct ChartView: View {
     }
 
     private var medPoints: [MedPoint] {
-        guard selectedChild != nil else { return [] }
-        let r = range
-        return childRecords
-            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
+        recordsInRange
             .flatMap { record in
                 record.medications.map { MedPoint(timestamp: record.timestamp, medicationNameRaw: $0.medicationNameRaw) }
             }
@@ -388,22 +416,7 @@ struct ChartView: View {
     }
 
     private var combinedRecords: [RecordDisplayItem] {
-        guard selectedChild != nil else { return [] }
-        let r = range
-        let filtered = childRecords.filter {
-            $0.timestamp >= r.start && $0.timestamp <= r.end
-        }
-        var items: [RecordDisplayItem] = []
-        for record in filtered {
-            if let temp = record.temperatures.first, let med = record.medications.first {
-                items.append(.combined(record: record, reading: temp, usage: med))
-            } else if let temp = record.temperatures.first {
-                items.append(.temperature(record: record, reading: temp))
-            } else if let med = record.medications.first {
-                items.append(.medication(record: record, usage: med))
-            }
-        }
-        return items.sorted { $0.date > $1.date }
+        recordsToDisplayItems(recordsInRange).sorted { $0.date > $1.date }
     }
 
     private func recordHasFever(_ record: DataRecord) -> Bool {
@@ -427,22 +440,61 @@ struct ChartView: View {
         return items
     }
 
+    private func monthTitle(_ date: Date) -> String {
+        date.formatted(.verbatim("\(year: .defaultDigits)年\(month: .defaultDigits)月",
+                                 locale: .current, timeZone: .current, calendar: .current))
+    }
+
     private func groupRecordsByYearMonth(_ items: [RecordDisplayItem]) -> [MonthGroup] {
+        groupItemsByMonthAndDay(items, splitByDay: false)
+    }
+
+    private func groupItemsByMonthAndDay(_ items: [RecordDisplayItem], splitByDay: Bool = true) -> [MonthGroup] {
         let cal = Calendar.current
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy年M月"
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "M月d日"
+
         var groups: [MonthGroup] = []
-        var indexMap: [String: Int] = [:]
+        var monthIndexMap: [String: Int] = [:]
+        var dayIndexMaps: [String: [String: Int]] = [:]
+
         for item in items {
             let comps = cal.dateComponents([.year, .month], from: item.date)
-            let key = String(format: "%04d-%02d", comps.year!, comps.month!)
-            if let idx = indexMap[key] {
-                let g = groups[idx]
-                groups[idx] = MonthGroup(id: g.id, header: g.header, items: g.items + [item])
-            } else {
-                indexMap[key] = groups.count
-                groups.append(MonthGroup(id: key, header: fmt.string(from: item.date), items: [item]))
+            let monthKey = String(format: "%04d-%02d", comps.year!, comps.month!)
+
+            if monthIndexMap[monthKey] == nil {
+                monthIndexMap[monthKey] = groups.count
+                dayIndexMaps[monthKey] = [:]
+                groups.append(MonthGroup(id: monthKey, header: monthTitle(item.date), dayGroups: []))
             }
+
+            let monthIdx = monthIndexMap[monthKey]!
+            var monthGroup = groups[monthIdx]
+            var dayGroups = monthGroup.dayGroups
+
+            if splitByDay {
+                let dayStart = cal.startOfDay(for: item.date)
+                let dayComps = cal.dateComponents([.year, .month, .day], from: dayStart)
+                let dayKey = String(format: "%04d-%02d-%02d", dayComps.year!, dayComps.month!, dayComps.day!)
+
+                if let dayIdx = dayIndexMaps[monthKey]![dayKey] {
+                    let dayGroup = dayGroups[dayIdx]
+                    dayGroups[dayIdx] = DayGroup(id: dayGroup.id, header: dayGroup.header, items: dayGroup.items + [item])
+                } else {
+                    dayIndexMaps[monthKey]![dayKey] = dayGroups.count
+                    dayGroups.append(DayGroup(id: dayKey, header: dayFmt.string(from: dayStart), items: [item]))
+                }
+            } else {
+                if dayGroups.isEmpty {
+                    dayGroups.append(DayGroup(id: monthKey + "-all", header: "", items: [item]))
+                } else {
+                    let dayGroup = dayGroups[0]
+                    dayGroups[0] = DayGroup(id: dayGroup.id, header: dayGroup.header, items: dayGroup.items + [item])
+                }
+            }
+
+            monthGroup = MonthGroup(id: monthGroup.id, header: monthGroup.header, dayGroups: dayGroups)
+            groups[monthIdx] = monthGroup
         }
         return groups
     }
@@ -489,11 +541,11 @@ struct ChartView: View {
         }) else { return nil }
 
         let cal = Calendar.current
-        let r = range
+        let records = recordsInRange
 
         if useMonthlyAggregation {
             let comps = cal.dateComponents([.year, .month], from: snappedPoint.timestamp)
-            return childRecords
+            return records
                 .filter {
                     let rc = cal.dateComponents([.year, .month], from: $0.timestamp)
                     return rc.year == comps.year && rc.month == comps.month
@@ -504,14 +556,13 @@ struct ChartView: View {
 
         if useAggregatedChart {
             let day = cal.startOfDay(for: snappedPoint.timestamp)
-            return childRecords
+            return records
                 .filter { cal.isDate($0.timestamp, inSameDayAs: day) }
                 .sorted { $0.timestamp < $1.timestamp }
                 .first?.id
         }
 
-        return childRecords
-            .filter { $0.timestamp >= r.start && $0.timestamp <= r.end }
+        return records
             .min {
                 abs($0.timestamp.timeIntervalSince(snappedPoint.timestamp))
                 < abs($1.timestamp.timeIntervalSince(snappedPoint.timestamp))
@@ -588,8 +639,10 @@ struct ChartView: View {
                 }
                 if let recordId = resolvedTempRecordId(for: newValue) {
                     highlightedRecordId = recordId
+                    let hasPinnedHeader = selectedMonth != nil || groupedRecords.count > 1
+                    let anchor = UnitPoint(x: 0.5, y: hasPinnedHeader ? 0.35 : 0.5)
                     withAnimation {
-                        scrollProxy.scrollTo(recordId, anchor: .center)
+                        scrollProxy.scrollTo(recordId, anchor: anchor)
                     }
                 }
             }
@@ -676,24 +729,10 @@ struct ChartView: View {
                     chartMultiSelectBar
                 }
             }
-            .onChange(of: timeRange) { _, _ in
-                isSelecting = false
-                selectedIds = []
-                openSwipeRowId = nil
-                clearChartSelections()
-            }
-            .onChange(of: perspective) { _, _ in
-                isSelecting = false
-                selectedIds = []
-                openSwipeRowId = nil
-                clearChartSelections()
-            }
-            .onChange(of: trendTab) { _, _ in
-                isSelecting = false
-                selectedIds = []
-                openSwipeRowId = nil
-                clearChartSelections()
-            }
+            .onChange(of: timeRange) { _, _ in applyMonthFilter(nil) }
+            .onChange(of: perspective) { _, _ in applyMonthFilter(nil) }
+            .onChange(of: trendTab) { _, _ in applyMonthFilter(nil) }
+            .onChange(of: selectedChild?.id) { _, _ in applyMonthFilter(nil) }
         }
         .confirmationDialog("确认批量删除", isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
             Button("删除 \(selectedIds.count) 条记录", role: .destructive) {
@@ -766,6 +805,9 @@ struct ChartView: View {
                             }
                         }()
                         Button {
+                            if timeRange == r && selectedMonth != nil {
+                                applyMonthFilter(nil)
+                            }
                             timeRange = r
                         } label: {
                             Text(r.rawValue)
@@ -789,7 +831,13 @@ struct ChartView: View {
                     // Dropdown for yesterday/custom
                     Menu {
                         Button("昨天") { timeRange = .yesterday }
-                        Button("自定义") { timeRange = .custom; showingCustomPicker = true }
+                        Button("自定义") {
+                            if timeRange == .custom && selectedMonth != nil {
+                                applyMonthFilter(nil)
+                            }
+                            timeRange = .custom
+                            showingCustomPicker = true
+                        }
                     } label: {
                         let isDropdownSelected = timeRange == .yesterday || timeRange == .custom
                         HStack(spacing: 3) {
@@ -819,7 +867,9 @@ struct ChartView: View {
                 ContentUnavailableView(
                     "暂无记录",
                     systemImage: "chart.line.uptrend.xyaxis",
-                    description: Text(timeRange == .all ? "暂无任何体温记录" : "\(timeRange.rawValue)内没有体温记录")
+                    description: Text(selectedMonth != nil
+                        ? "该月没有体温记录"
+                        : timeRange == .all ? "暂无任何体温记录" : "\(timeRange.rawValue)内没有体温记录")
                 )
                 .frame(height: 220)
             } else {
@@ -959,6 +1009,15 @@ struct ChartView: View {
             }
             .chartPlotStyle { $0.padding(.top, 26) }  // 为顶部 annotation 预留空间，防止溢出到按钮行
             .chartXSelection(value: stickyTempSelection)
+            .chartGesture { proxy in
+                SpatialTapGesture()
+                    .onEnded { proxy.selectXValue(at: $0.location.x) }
+                    .simultaneously(with: DragGesture().onChanged { value in
+                        if abs(value.translation.width) > abs(value.translation.height) {
+                            proxy.selectXValue(at: value.location.x)
+                        }
+                    })
+            }
             .frame(height: 220)
             } // end if tempPoints.isEmpty
 
@@ -1203,31 +1262,36 @@ struct ChartView: View {
 
     // MARK: Month grouping
 
-    private struct MonthGroup: Identifiable {
-        let id: String          // "yyyy-MM"
-        let header: String      // "2026年5月"
+    private struct DayGroup: Identifiable {
+        let id: String
+        let header: String
         let items: [RecordDisplayItem]
     }
 
+    private struct MonthGroup: Identifiable {
+        let id: String
+        let header: String
+        let dayGroups: [DayGroup]
+
+        var items: [RecordDisplayItem] { dayGroups.flatMap(\.items) }
+    }
+
     private var groupedRecords: [MonthGroup] {
-        let items = combinedRecords
-        let cal = Calendar.current
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy年M月"
-        var groups: [MonthGroup] = []
-        var indexMap: [String: Int] = [:]
-        for item in items {
-            let comps = cal.dateComponents([.year, .month], from: item.date)
-            let key = String(format: "%04d-%02d", comps.year!, comps.month!)
-            if let idx = indexMap[key] {
-                let g = groups[idx]
-                groups[idx] = MonthGroup(id: g.id, header: g.header, items: g.items + [item])
-            } else {
-                indexMap[key] = groups.count
-                groups.append(MonthGroup(id: key, header: fmt.string(from: item.date), items: [item]))
-            }
-        }
-        return groups
+        groupItemsByMonthAndDay(combinedRecords)
+    }
+
+    private var recordListGroups: [MonthGroup] {
+        let groups = groupedRecords
+        guard groups.isEmpty, let selectedMonth else { return groups }
+        // Keep the filter reachable if the last record in the selected month is deleted.
+        return [MonthGroup(id: "empty-month", header: monthTitle(selectedMonth), dayGroups: [])]
+    }
+
+    private func isLastRecord(_ item: RecordDisplayItem, in groups: [MonthGroup]) -> Bool {
+        guard let lastGroup = groups.last,
+              let lastDay = lastGroup.dayGroups.last,
+              let lastItem = lastDay.items.last else { return false }
+        return lastItem.id == item.id
     }
 
     @ViewBuilder
@@ -1338,19 +1402,105 @@ struct ChartView: View {
         .padding(.horizontal)
     }
 
+    private func applyMonthFilter(_ month: Date?) {
+        selectedMonth = month
+        isSelecting = false
+        selectedIds = []
+        openSwipeRowId = nil
+        clearChartSelections()
+    }
+
+    @ViewBuilder
+    private func monthFilterHeader(group: MonthGroup) -> some View {
+        HStack {
+            Menu {
+                Button {
+                    applyMonthFilter(nil)
+                } label: {
+                    if selectedMonth == nil {
+                        Label("全部", systemImage: "checkmark")
+                    } else {
+                        Text("全部")
+                    }
+                }
+
+                ForEach(availableMonths, id: \.self) { month in
+                    let title = monthTitle(month)
+                    Button {
+                        applyMonthFilter(month)
+                    } label: {
+                        if selectedMonth == month {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(group.header)
+                        .font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("筛选图表和记录明细")
+
+            Spacer()
+            if isSelecting && !group.items.isEmpty {
+                Button("全选本组") {
+                    selectedIds.formUnion(group.items.map(\.id))
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.blue)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemGroupedBackground).opacity(0.95))
+    }
+
+    @ViewBuilder
+    private func dayGroupContent(_ group: MonthGroup, in groups: [MonthGroup], hideDate: Bool) -> some View {
+        ForEach(group.dayGroups) { dayGroup in
+            if !dayGroup.header.isEmpty {
+                HStack {
+                    Text(dayGroup.header)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+            }
+
+            ForEach(Array(dayGroup.items.enumerated()), id: \.element.id) { _, item in
+                chartRecordRow(
+                    item,
+                    isLast: isLastRecord(item, in: groups),
+                    hideDate: hideDate
+                )
+                .id(item.id)
+            }
+        }
+    }
+
     @ViewBuilder
     private var recordsListSection: some View {
-        let groups = groupedRecords
+        let groups = recordListGroups
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                // Section header with global select-all
                 HStack {
                     Text("记录明细")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if isSelecting {
-                        let allVisible = combinedRecords.map(\.id)
+                        let allVisible = groups.flatMap(\.items).map(\.id)
                         let allSelected = !allVisible.isEmpty && allVisible.allSatisfy { selectedIds.contains($0) }
                         Button(allSelected ? "取消全选" : "全选") {
                             if allSelected {
@@ -1366,35 +1516,21 @@ struct ChartView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 12)
 
-                ForEach(groups) { group in
-                    // Month header
-                    if groups.count > 1 {
-                        HStack {
-                            Text(group.header)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if isSelecting {
-                                Button("全选本组") {
-                                    selectedIds.formUnion(group.items.map(\.id))
-                                }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.blue)
+                if selectedMonth != nil || groups.count > 1 {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(groups) { group in
+                            Section {
+                                dayGroupContent(group, in: groups, hideDate: true)
+                            } header: {
+                                monthFilterHeader(group: group)
                             }
                         }
-                        .padding(.horizontal)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
-                        .background(Color(.systemGroupedBackground).opacity(0.6))
                     }
-
-                    ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                        chartRecordRow(item, isLast: index == group.items.count - 1 && group.id == groups.last?.id)
-                            .id(item.id)
-                    }
-
-                    if group.id != groups.last?.id {
-                        Divider()
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(groups) { group in
+                            dayGroupContent(group, in: groups, hideDate: true)
+                        }
                     }
                 }
             }
@@ -1404,7 +1540,7 @@ struct ChartView: View {
     }
 
     @ViewBuilder
-    private func chartRecordRow(_ item: RecordDisplayItem, isLast: Bool) -> some View {
+    private func chartRecordRow(_ item: RecordDisplayItem, isLast: Bool, hideDate: Bool = false) -> some View {
         let record = item.record
         let isSelected = selectedIds.contains(record.id)
 
@@ -1419,11 +1555,11 @@ struct ChartView: View {
 
                 switch item {
                 case .temperature(_, let reading):
-                    chartTempRowContent(reading: reading, timestamp: record.timestamp)
+                    chartTempRowContent(reading: reading, timestamp: record.timestamp, hideDate: hideDate)
                 case .medication(_, let usage):
-                    chartMedRowContent(usage: usage, timestamp: record.timestamp)
+                    chartMedRowContent(usage: usage, timestamp: record.timestamp, hideDate: hideDate)
                 case .combined(_, let reading, let usage):
-                    chartCombinedRowContent(reading: reading, usage: usage, timestamp: record.timestamp)
+                    chartCombinedRowContent(reading: reading, usage: usage, timestamp: record.timestamp, hideDate: hideDate)
                 }
             }
             .padding(.vertical, 10)
@@ -1460,7 +1596,7 @@ struct ChartView: View {
     // MARK: Chart Row Content Builders
 
     @ViewBuilder
-    private func chartTempRowContent(reading: TemperatureReading, timestamp: Date) -> some View {
+    private func chartTempRowContent(reading: TemperatureReading, timestamp: Date, hideDate: Bool = false) -> some View {
         let isFever = reading.isFever()
         RoundedRectangle(cornerRadius: 10)
             .fill(isFever ? Color.red.opacity(0.08) : Color.green.opacity(0.1))
@@ -1479,7 +1615,7 @@ struct ChartView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text(timestamp.formatted(date: .abbreviated, time: .shortened))
+            Text(timestamp.formatted(date: hideDate ? .omitted : .abbreviated, time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1495,12 +1631,12 @@ struct ChartView: View {
     }
 
     @ViewBuilder
-    private func chartMedRowContent(usage: MedicationUsage, timestamp: Date) -> some View {
+    private func chartMedRowContent(usage: MedicationUsage, timestamp: Date, hideDate: Bool = false) -> some View {
         MedicationCatalog.shared.iconView(for: usage.medicationNameRaw)
         VStack(alignment: .leading, spacing: 2) {
             Text(usage.medicationNameRaw)
                 .font(.system(size: 14, weight: .semibold))
-            Text(timestamp.formatted(date: .abbreviated, time: .shortened))
+            Text(timestamp.formatted(date: hideDate ? .omitted : .abbreviated, time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1508,7 +1644,7 @@ struct ChartView: View {
     }
 
     @ViewBuilder
-    private func chartCombinedRowContent(reading: TemperatureReading, usage: MedicationUsage, timestamp: Date) -> some View {
+    private func chartCombinedRowContent(reading: TemperatureReading, usage: MedicationUsage, timestamp: Date, hideDate: Bool = false) -> some View {
         let isFever = reading.isFever()
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 12) {
@@ -1541,7 +1677,7 @@ struct ChartView: View {
                 Text(usage.medicationNameRaw)
                     .font(.system(size: 14, weight: .medium))
             }
-            Text(timestamp.formatted(date: .abbreviated, time: .shortened))
+            Text(timestamp.formatted(date: hideDate ? .omitted : .abbreviated, time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 46)
