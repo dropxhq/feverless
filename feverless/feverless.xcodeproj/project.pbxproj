@@ -37,6 +37,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B43D9A91174B4E0DA08E9D91 /* ProTesting.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = ProTesting.storekit; sourceTree = "<group>"; };
 		503A4F1B2FBD3A1600516FC5 /* feverlessWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = feverlessWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		503A4F1D2FBD3A1600516FC5 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = /System/Library/Frameworks/WidgetKit.framework; sourceTree = "<absolute>"; };
 		503A4F1F2FBD3A1600516FC5 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = /System/Library/Frameworks/SwiftUI.framework; sourceTree = "<absolute>"; };
@@ -113,6 +114,7 @@
 			isa = PBXGroup;
 			children = (
 				503A4F332FBD3C8500516FC5 /* feverlessWidgetExtension.entitlements */,
+				B43D9A91174B4E0DA08E9D91 /* ProTesting.storekit */,
 				50B398BD2FB2284E005F9805 /* feverless */,
 				503A4F212FBD3A1600516FC5 /* feverlessWidget */,
 				503A4F1C2FBD3A1600516FC5 /* Frameworks */,
@@ -193,6 +195,11 @@
 					};
 					50B398BA2FB2284E005F9805 = {
 						CreatedOnToolsVersion = 26.4.1;
+						SystemCapabilities = {
+							com.apple.InAppPurchase = {
+								enabled = 1;
+							};
+						};
 					};
 				};
 			};

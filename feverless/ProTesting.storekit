@@ -1,0 +1,56 @@
+{
+  "identifier" : "AC106F2B",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "19.90",
+      "familyShareable" : false,
+      "internalID" : "A69D1FC3",
+      "localizations" : [
+        {
+          "description" : "买断现有付费功能，包括发烧间隔趋势和季节趋势。",
+          "displayName" : "Feverless Pro 现有功能版",
+          "locale" : "zh_CN"
+        },
+        {
+          "description" : "Unlock the existing fever interval and seasonal trends.",
+          "displayName" : "Feverless Pro Current Features",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "top.dropx.feverless.pro.current",
+      "referenceName" : "Feverless Pro Current Features",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "20.00",
+      "familyShareable" : false,
+      "internalID" : "2C5F090A",
+      "localizations" : [
+        {
+          "description" : "买断现有及未来新增的全部付费功能。",
+          "displayName" : "Feverless Pro 全功能版",
+          "locale" : "zh_CN"
+        },
+        {
+          "description" : "Unlock all current and future paid features.",
+          "displayName" : "Feverless Pro All Features",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "top.dropx.feverless.pro",
+      "referenceName" : "Feverless Pro All Features",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_locale" : "zh_CN",
+    "_storefront" : "CHN",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

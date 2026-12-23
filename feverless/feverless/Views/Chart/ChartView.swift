@@ -51,6 +51,7 @@ enum ChartTimeRange: String, CaseIterable {
 
 struct ChartView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ProPurchaseStore.self) private var proPurchaseStore
     @Query(sort: \DataRecord.timestamp) private var allRecords: [DataRecord]
     @ObservedObject private var catalog = MedicationCatalog.shared
 
@@ -69,6 +70,7 @@ struct ChartView: View {
         case seasonal = "季节趋势"
     }
     @State private var trendTab: TrendTab = .interval
+    @State private var showProPurchase = false
 
     @State private var timeRange: ChartTimeRange = .currentEpisode
     @State private var customStart: Date = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
@@ -622,8 +624,20 @@ struct ChartView: View {
                     if perspective == .temperature {
                         chartSection
                         recordsListSection
-                    } else {
+                    } else if proPurchaseStore.hasAccess(to: .historicalTrends) {
                         trendSection
+                    } else if proPurchaseStore.isCheckingEntitlement {
+                        ProgressView("正在检查购买状态…")
+                            .padding()
+                    } else {
+                        ContentUnavailableView {
+                            Label("历史趋势", systemImage: "lock")
+                        } description: {
+                            Text("解锁 Feverless Pro，查看发烧间隔趋势和季节趋势。")
+                        } actions: {
+                            Button("查看 Feverless Pro") { showProPurchase = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 .padding(.top, 8)
@@ -674,6 +688,9 @@ struct ChartView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: toastMessage)
+            .sheet(isPresented: $showProPurchase) {
+                ProPurchaseView(isSheet: true)
+            }
             .sheet(item: $childForExport) { child in
                 ExportSheet(child: child)
             }
@@ -732,6 +749,11 @@ struct ChartView: View {
             .onChange(of: timeRange) { _, _ in applyMonthFilter(nil) }
             .onChange(of: perspective) { _, _ in applyMonthFilter(nil) }
             .onChange(of: trendTab) { _, _ in applyMonthFilter(nil) }
+            .onChange(of: proPurchaseStore.hasAccess(to: .historicalTrends)) { _, canViewTrends in
+                if !canViewTrends && perspective == .trend {
+                    applyMonthFilter(nil)
+                }
+            }
             .onChange(of: selectedChild?.id) { _, _ in applyMonthFilter(nil) }
         }
         .confirmationDialog("确认批量删除", isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {

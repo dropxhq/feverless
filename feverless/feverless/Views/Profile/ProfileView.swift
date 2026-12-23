@@ -9,6 +9,7 @@ import SwiftData
 
 struct ProfileView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ProPurchaseStore.self) private var proPurchaseStore
     @Query(sort: \Child.createdAt) private var children: [Child]
     @Query(sort: \DataRecord.timestamp, order: .reverse) private var allRecords: [DataRecord]
 
@@ -24,6 +25,21 @@ struct ProfileView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        ProPurchaseView(isSheet: false)
+                    } label: {
+                        HStack {
+                            Label("Feverless Pro", systemImage: "chart.bar.xaxis")
+                            Spacer()
+                            if let activePlan = proPurchaseStore.activePlan {
+                                Text(activePlan.title)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 // MARK: 儿童档案 Section
                 Section {
                     ForEach(children) { child in

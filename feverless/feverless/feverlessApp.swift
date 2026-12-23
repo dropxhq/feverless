@@ -8,6 +8,9 @@ import SwiftData
 
 @main
 struct feverlessApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var proPurchaseStore = ProPurchaseStore()
+
     var sharedModelContainer: ModelContainer = {
 
         let schema = Schema([
@@ -60,6 +63,11 @@ struct feverlessApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(proPurchaseStore)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    guard phase == .active else { return }
+                    Task { await proPurchaseStore.refreshEntitlement() }
+                }
         }
         .modelContainer(sharedModelContainer)
     }
