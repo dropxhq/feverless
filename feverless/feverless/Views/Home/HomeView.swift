@@ -168,10 +168,10 @@ struct HomeView: View {
 
     @ViewBuilder
     private var feverStatusCard: some View {
-        let isFever = feverEpisode != nil
+        let episode = feverEpisode
+        let isFever = episode != nil
 
         ZStack(alignment: .topTrailing) {
-            // Radial glow
             if isFever {
                 Circle()
                     .fill(
@@ -186,82 +186,32 @@ struct HomeView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                // Eyebrow
-                HStack(spacing: 6) {
-                    if isFever {
-                        PulsingDot()
-                    } else {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 7))
-                            .foregroundStyle(Color.green.opacity(0.7))
-                    }
-                    Text(isFever
-                         ? (selectedChild?.name ?? "宝宝") + " · 发烧中"
-                         : (selectedChild?.name ?? "宝宝") + " · 状态正常")
+                HStack(spacing: 12) {
+                    feverSummary(isFever: isFever)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+
+                    Image(decorative: isFever ? "BabyAvatarFever" : "BabyAvatarHealthy")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 88, height: 88)
                 }
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(1.0)
-                .foregroundStyle(.white.opacity(0.5))
 
-                if let latestRecord = childRecords.first,
-                   let latest = latestRecord.temperatures.first {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(String(format: "%.1f", latest.value))
-                            .font(.system(size: 60, weight: .thin))
-                            .foregroundStyle(.white)
-                            .contentTransition(.numericText())
-                        Text("°C")
-                            .font(.title2)
-                            .fontWeight(.light)
-                            .foregroundStyle(.white.opacity(0.55))
+                if let episode {
+                    HStack(spacing: 0) {
+                        statCell(value: episode.durationString, label: "本次发烧")
+                        Rectangle()
+                            .fill(Color.white.opacity(0.07))
+                            .frame(width: 1)
+                        statCell(value: timeSinceLastMedString, label: "距上次用药")
+                        Rectangle()
+                            .fill(Color.white.opacity(0.07))
+                            .frame(width: 1)
+                        statCell(value: lastRecordTimeString, label: "最近记录")
                     }
-
-                    // Change badge
-                    let allReadings = childRecords.flatMap { $0.temperatures }
-                    if isFever, allReadings.count >= 2 {
-                        let diff = allReadings[0].value - allReadings[1].value
-                        HStack(spacing: 4) {
-                            Image(systemName: diff > 0.01 ? "arrow.up" : diff < -0.01 ? "arrow.down" : "minus")
-                                .font(.caption2)
-                            Text(String(format: "较上次 %+.1f°", diff))
-                                .font(.caption)
-                        }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.red.opacity(0.2))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(Color.red.opacity(0.3), lineWidth: 1)
-                                )
-                        )
-                    }
-
-                    // Stats grid
-                    if isFever, let episode = feverEpisode {
-                        HStack(spacing: 0) {
-                            statCell(value: episode.durationString, label: "本次发烧")
-                            Rectangle()
-                                .fill(Color.white.opacity(0.07))
-                                .frame(width: 1)
-                            statCell(value: timeSinceLastMedString, label: "距上次用药")
-                            Rectangle()
-                                .fill(Color.white.opacity(0.07))
-                                .frame(width: 1)
-                            statCell(value: lastRecordTimeString, label: "最近记录")
-                        }
-                        .background(Color.white.opacity(0.04))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.top, 4)
-                    }
-                } else {
-                    Text("暂无体温记录")
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 12)
+                    .background(Color.white.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding(.top, 4)
                 }
             }
         }
@@ -279,6 +229,68 @@ struct HomeView: View {
             )
         )
         .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func feverSummary(isFever: Bool) -> some View {
+        let readings = childRecords.flatMap { $0.temperatures }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if isFever {
+                    PulsingDot()
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 7))
+                        .foregroundStyle(Color.green.opacity(0.7))
+                }
+                Text(isFever
+                     ? (selectedChild?.name ?? "宝宝") + " · 发烧中"
+                     : (selectedChild?.name ?? "宝宝") + " · 状态正常")
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(1.0)
+            .foregroundStyle(.white.opacity(0.5))
+
+            if let latest = readings.first {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(String(format: "%.1f", latest.value))
+                        .font(.system(size: 60, weight: .thin))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("°C")
+                        .font(.title2)
+                        .fontWeight(.light)
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+
+                if isFever, readings.count >= 2 {
+                    let diff = readings[0].value - readings[1].value
+                    HStack(spacing: 4) {
+                        Image(systemName: diff > 0.01 ? "arrow.up" : diff < -0.01 ? "arrow.down" : "minus")
+                            .font(.caption2)
+                        Text(String(format: "较上次 %+.1f°", diff))
+                            .font(.caption)
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.red.opacity(0.2))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Color.red.opacity(0.3), lineWidth: 1)
+                            )
+                    )
+                }
+            } else {
+                Text("暂无体温记录")
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+        }
     }
 
     private func statCell(value: String, label: String) -> some View {

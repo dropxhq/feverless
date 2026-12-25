@@ -1,4 +1,10 @@
-## ADDED Requirements
+# 首页规格
+
+## Purpose
+
+首页集中展示当前儿童的体温、头像、发烧状态和最近记录，并提供快速记录体温、记录用药及查看用药间隔提醒的入口。
+
+## Requirements
 
 ### Requirement: 当前儿童状态卡片
 首页 SHALL 展示当前选中儿童的发烧状态卡片。数据源改为查询 `DataRecord`，从 `DataRecord.temperatures` 中取最新读数；发烧判定通过 `TemperatureReading.isFever`（查询 `TemperaturePositionCatalog`）。

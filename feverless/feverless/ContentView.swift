@@ -25,6 +25,8 @@ struct RecordRequest: Identifiable {
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Child.createdAt) private var children: [Child]
+    @Query private var allRecords: [DataRecord]
+    @Environment(\.scenePhase) private var scenePhase
 
     // Persisted in App Group UserDefaults so the Widget can read the selected child
     @AppStorage("selectedChildIdString",
@@ -39,6 +41,12 @@ struct ContentView: View {
             return match
         }
         return children.first
+    }
+
+    private var isSelectedChildFeverish: Bool {
+        guard let child = selectedChild else { return false }
+        let records = allRecords.filter { $0.childId == child.id }
+        return FeverEpisodeDetector.currentEpisode(for: records) != nil
     }
 
     var body: some View {
@@ -59,6 +67,12 @@ struct ContentView: View {
 
                 ProfileView(selectedChildIdString: $selectedChildIdString)
                     .tabItem { Label("我的", systemImage: "person.fill") }
+            }
+            .onChange(of: isSelectedChildFeverish, initial: true) { _, feverish in
+                AppIconSwitcher.update(isFeverOngoing: feverish)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { AppIconSwitcher.update(isFeverOngoing: isSelectedChildFeverish) }
             }
             // Sheet for RecordView — also opened via deep link
             .sheet(item: $recordRequest) { request in
