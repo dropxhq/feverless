@@ -1,6 +1,6 @@
 # Feverless 隐私政策
 
-[English](../PRIVACY.md)
+[English](privacy.en.md)
 
 生效日期为 2026 年 12 月 25 日，适用于 Feverless 1.0 及其小组件。
 

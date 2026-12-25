@@ -1,6 +1,6 @@
 # Feverless Privacy Policy
 
-[简体中文](docs/privacy.md)
+[简体中文](privacy.md)
 
 Effective December 25, 2026 · Feverless 1.0 and its widget
 
@@ -28,4 +28,4 @@ You can delete individual entries or remove a child’s profile and its associat
 
 ## Questions and updates
 
-For privacy questions, see [Feverless support](docs/support.md). GitHub Issues are public. Please keep health records, identifying screenshots, and contact details out of public posts. We’ll update the effective date on this page when the policy changes.
+For privacy questions, see [Feverless support](support.md). GitHub Issues are public. Please keep health records, identifying screenshots, and contact details out of public posts. We’ll update the effective date on this page when the policy changes.
