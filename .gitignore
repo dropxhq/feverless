@@ -1,0 +1,14 @@
+# Local exports, generated images and screenshot captures
+/output/
+
+# Xcode build products and user settings
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.xcresult
+*.ipa
+
+# macOS
+.DS_Store
