@@ -2,17 +2,31 @@ require "base64"
 require "shellwords"
 require "tmpdir"
 require "xcodeproj"
+require "digest"
+require "open3"
 
 APP_ID = "top.dropx.feverless"
 WIDGET_ID = "#{APP_ID}.feverlessWidget"
 PROJECT = File.join(ENV.fetch("GITHUB_WORKSPACE"), "feverless/feverless.xcodeproj")
 
-def install_profile(directory, secret, bundle_id)
+def install_profile(directory, secret, bundle_id, identities, errors)
   path = File.join(directory, "#{bundle_id}.mobileprovision")
   File.binwrite(path, Base64.strict_decode64(ENV.fetch(secret)))
   profile = FastlaneCore::ProvisioningProfile.parse(path)
   unless profile["Entitlements"]["application-identifier"] == "BKV2NSQ2P2.#{bundle_id}"
     UI.user_error!("#{secret} does not match #{bundle_id} and team BKV2NSQ2P2")
+  end
+  if profile["IsXcodeManaged"]
+    errors << "#{secret}: Xcode-managed profile. Create a manual App Store Connect profile for #{bundle_id}."
+  end
+  matches = profile.fetch("DeveloperCertificates").any? do |certificate|
+    data = certificate.respond_to?(:string) ? certificate.string : certificate
+    identities.include?(Digest::SHA1.hexdigest(data).upcase)
+  end
+  if matches
+    UI.success("#{secret}: signing identity matches")
+  else
+    errors << "#{secret}: profile does not include the imported signing identity."
   end
   install_provisioning_profile(path: path)
   profile.fetch("UUID")
@@ -44,8 +58,17 @@ platform :ios do
         keychain_name: ENV.fetch("MATCH_KEYCHAIN_NAME"),
         keychain_password: ENV.fetch("MATCH_KEYCHAIN_PASSWORD")
       )
-      app_profile = install_profile(directory, "APP_PROFILE_BASE64", APP_ID)
-      widget_profile = install_profile(directory, "WIDGET_PROFILE_BASE64", WIDGET_ID)
+      output, status = Open3.capture2("security", "find-identity", "-v", "-p", "codesigning")
+      UI.user_error!("Could not inspect signing identities") unless status.success?
+      identities = output.lines.filter_map do |line|
+        line[/\b[A-F0-9]{40}\b/] if line.include?("Apple Distribution:") && line.include?("(BKV2NSQ2P2)")
+      end
+      UI.user_error!("No valid Apple Distribution identity with private key for team BKV2NSQ2P2 in keychain") if identities.empty?
+      UI.success("Found valid Apple Distribution identity with private key for team BKV2NSQ2P2")
+      errors = []
+      app_profile = install_profile(directory, "APP_PROFILE_BASE64", APP_ID, identities, errors)
+      widget_profile = install_profile(directory, "WIDGET_PROFILE_BASE64", WIDGET_ID, identities, errors)
+      UI.user_error!(errors.join("\n")) unless errors.empty?
 
       # Xcode expands TARGET_NAME separately for each target in the shared scheme.
       settings = [

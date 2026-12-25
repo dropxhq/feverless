@@ -16,7 +16,7 @@
 | `WIDGET_PROFILE_BASE64` | 扩展 top.dropx.feverless.feverlessWidget 的 App Store Connect 描述文件，转 Base64 |
 | `ASC_KEY_P8_BASE64` | App Store Connect 团队 API 密钥 AuthKey_….p8，转 Base64 |
 
-在 Mac 钥匙串访问的「我的证书」中，展开 Apple Distribution，确认能看到私钥后导出 .p12。在 [Apple Developer Profiles](https://developer.apple.com/account/resources/profiles/list) 中为两个 App ID 分别创建 App Store Connect 分发描述文件，勾选同一张证书。两个 ID 都要启用 App Group `group.top.dropx.feverless`，主应用还需要 Push Notifications 和 iCloud / CloudKit 容器 `iCloud.top.dropx.feverless`。更改能力或更换分发证书后，重新生成相关描述文件。
+在 Mac 钥匙串访问的「我的证书」中，展开 Apple Distribution，确认能看到私钥后导出 .p12。请使用手动创建的分发描述文件。Xcode 自动管理的描述文件与 CI 手动签名冲突。在 [Apple Developer Profiles](https://developer.apple.com/account/resources/profiles/list) 中为两个 App ID 分别创建 App Store Connect 分发描述文件，勾选同一张证书。两个 ID 都要启用 App Group `group.top.dropx.feverless`，主应用还需要 Push Notifications 和 iCloud / CloudKit 容器 `iCloud.top.dropx.feverless`。更改能力或更换分发证书后，重新生成相关描述文件。
 
 在 [App Store Connect 用户和访问](https://appstoreconnect.apple.com/access/integrations/api) 的「集成 → App Store Connect API → 团队密钥」创建 Developer 角色密钥，下载并妥善保管只能下载一次的 .p8。团队密钥的访问范围覆盖该团队的应用。
 
