@@ -38,6 +38,8 @@ base64 -i ~/Downloads/AuthKey_XXXXXXXXXX.p8 | pbcopy
 
 ## 发布
 
+若 GitHub 提示 macOS ARM 运行器资源不足，可在手动运行时勾选 **Use an Intel Mac if Apple Silicon runners are busy**。重试前先确认上一轮任务已结束。
+
 1. 确认 main 上的 iOS build 通过。升级对外版本时，在 Xcode 中同步调整主应用和 Widget 的 Marketing Version。
 2. 在 [Upload to TestFlight](https://github.com/dropxhq/feverless/actions/workflows/testflight.yml) 选择 Run workflow → main。默认只验证 Apple API、签名和 IPA 导出。要发布测试版，勾选 **Upload the signed IPA to TestFlight after verification**。工作流按主应用 Release 版本查询 Apple 最新上传的整数构建号并加一，两个 target 使用相同版本和构建号。首次上传从 1 开始。发布任务串行执行，期间避免从本机同时上传。
 3. 在运行摘要查看版本和构建号。上传成功后，等待 Apple 处理，按需在 TestFlight 完成出口合规问答和测试组分配。若上传中断，先在 App Store Connect 核对构建是否已收到。

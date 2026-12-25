@@ -3,6 +3,10 @@ name: Upload to TestFlight
 on:
   workflow_dispatch:
     inputs:
+      use_intel:
+        description: Use an Intel Mac if Apple Silicon runners are busy
+        type: boolean
+        default: false
       upload:
         description: Upload the signed IPA to TestFlight after verification
         type: boolean
@@ -19,7 +23,7 @@ jobs:
   upload:
     if: github.ref == 'refs/heads/main'
     environment: release
-    runs-on: macos-26
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
