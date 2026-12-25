@@ -8,3 +8,4 @@
 
 - [x] 2.1 校验 OpenSpec、工作流、缺少凭据时的行为及 Xcode 构建。
 - [x] 2.2 验证 GitHub Actions 编译检查。[首次构建通过](https://github.com/dropxhq/feverless/actions/runs/51804835069)。
+- [ ] 2.3 在 release 环境验证 Apple API、分发签名和 IPA 导出，跳过上传。

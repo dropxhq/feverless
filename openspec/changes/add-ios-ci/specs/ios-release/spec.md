@@ -15,6 +15,10 @@ A manual release from main SHALL use the release environment and upload a signed
 - **THEN** the app and Widget use the same incremented build number and their respective App Store profiles
 - **AND** submission for App Review remains manual
 
+#### Scenario: Verify release credentials
+- **WHEN** a maintainer dispatches the workflow with the default upload option off
+- **THEN** the workflow queries TestFlight, signs both targets and exports the IPA without uploading it
+
 #### Scenario: Missing credentials
 - **WHEN** any required credential is absent
 - **THEN** the release fails before signing and lists the missing configuration names

@@ -67,9 +67,15 @@ platform :ios do
           provisioningProfiles: { APP_ID => app_profile, WIDGET_ID => widget_profile }
         }
       )
-      upload_to_testflight(api_key: api_key, ipa: ipa, skip_waiting_for_build_processing: true)
+      UI.user_error!("IPA export failed") unless File.file?(ipa) && File.size?(ipa)
+      if ENV["UPLOAD_TO_TESTFLIGHT"] == "true"
+        upload_to_testflight(api_key: api_key, ipa: ipa, skip_waiting_for_build_processing: true)
+        result = "Uploaded to TestFlight. Check processing in App Store Connect."
+      else
+        result = "Verified API access, signing and IPA export. Upload skipped."
+      end
       File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |summary|
-        summary.puts("Uploaded Feverless #{version} (#{build}). Check processing in App Store Connect.")
+        summary.puts("Feverless #{version} (#{build}) — #{result}")
       end
     end
   end
