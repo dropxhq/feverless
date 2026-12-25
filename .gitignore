@@ -12,3 +12,8 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Apple distribution credentials
+*.p12
+*.p8
+*.mobileprovision

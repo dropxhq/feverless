@@ -1,0 +1,76 @@
+require "base64"
+require "shellwords"
+require "tmpdir"
+require "xcodeproj"
+
+APP_ID = "top.dropx.feverless"
+WIDGET_ID = "#{APP_ID}.feverlessWidget"
+PROJECT = File.join(ENV.fetch("GITHUB_WORKSPACE"), "feverless/feverless.xcodeproj")
+
+def install_profile(directory, secret, bundle_id)
+  path = File.join(directory, "#{bundle_id}.mobileprovision")
+  File.binwrite(path, Base64.strict_decode64(ENV.fetch(secret)))
+  profile = FastlaneCore::ProvisioningProfile.parse(path)
+  unless profile["Entitlements"]["application-identifier"] == "BKV2NSQ2P2.#{bundle_id}"
+    UI.user_error!("#{secret} does not match #{bundle_id} and team BKV2NSQ2P2")
+  end
+  install_provisioning_profile(path: path)
+  profile.fetch("UUID")
+end
+
+platform :ios do
+  lane :beta do
+    setup_ci(timeout: 3600)
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_content: ENV.fetch("ASC_KEY_P8_BASE64"),
+      is_key_content_base64: true
+    )
+    project = Xcodeproj::Project.open(PROJECT)
+    app = project.targets.find { |target| target.name == "feverless" }
+    version = app.build_settings("Release").fetch("MARKETING_VERSION")
+    latest = latest_testflight_build_number(
+      api_key: api_key, app_identifier: APP_ID, version: version, initial_build_number: 0
+    )
+    build = Integer(latest) + 1
+
+    Dir.mktmpdir do |directory|
+      certificate = File.join(directory, "distribution.p12")
+      File.binwrite(certificate, Base64.strict_decode64(ENV.fetch("DISTRIBUTION_P12_BASE64")))
+      import_certificate(
+        certificate_path: certificate,
+        certificate_password: ENV.fetch("DISTRIBUTION_P12_PASSWORD"),
+        keychain_name: ENV.fetch("MATCH_KEYCHAIN_NAME"),
+        keychain_password: ENV.fetch("MATCH_KEYCHAIN_PASSWORD")
+      )
+      app_profile = install_profile(directory, "APP_PROFILE_BASE64", APP_ID)
+      widget_profile = install_profile(directory, "WIDGET_PROFILE_BASE64", WIDGET_ID)
+
+      # Xcode expands TARGET_NAME separately for each target in the shared scheme.
+      settings = [
+        "CURRENT_PROJECT_VERSION=#{build}",
+        "MARKETING_VERSION=#{version}",
+        "CODE_SIGN_STYLE=Manual",
+        "CODE_SIGN_IDENTITY=Apple Distribution",
+        "PROFILE_feverless=#{app_profile}",
+        "PROFILE_feverlessWidgetExtension=#{widget_profile}",
+        'PROVISIONING_PROFILE_SPECIFIER=$(PROFILE_$(TARGET_NAME))'
+      ]
+      ipa = build_app(
+        project: PROJECT, scheme: "feverless", configuration: "Release",
+        destination: "generic/platform=iOS", xcargs: Shellwords.join(settings),
+        output_directory: directory, skip_profile_detection: true,
+        export_method: "app-store-connect",
+        export_options: {
+          signingStyle: "manual", manageAppVersionAndBuildNumber: false,
+          provisioningProfiles: { APP_ID => app_profile, WIDGET_ID => widget_profile }
+        }
+      )
+      upload_to_testflight(api_key: api_key, ipa: ipa, skip_waiting_for_build_processing: true)
+      File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |summary|
+        summary.puts("Uploaded Feverless #{version} (#{build}). Check processing in App Store Connect.")
+      end
+    end
+  end
+end
