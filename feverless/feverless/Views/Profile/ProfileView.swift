@@ -17,6 +17,10 @@ struct ProfileView: View {
     @State private var showAddChild = false
     @State private var childToEdit: Child?
 
+    private var canAddChild: Bool {
+        proPurchaseStore.canAddChild(existingCount: children.count)
+    }
+
     private var selectedChild: Child? {
         guard let id = UUID(uuidString: selectedChildIdString) else { return nil }
         return children.first { $0.id == id }
@@ -63,7 +67,7 @@ struct ProfileView: View {
                     Button {
                         showAddChild = true
                     } label: {
-                        Label("添加儿童", systemImage: "plus.circle.fill")
+                        Label(canAddChild ? "添加儿童" : "添加儿童 · Pro", systemImage: "plus.circle.fill")
                             .foregroundStyle(.blue)
                     }
                 } header: {
@@ -90,7 +94,11 @@ struct ProfileView: View {
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showAddChild) {
-                AddChildView(onSave: nil)
+                if canAddChild {
+                    AddChildView(onSave: nil)
+                } else {
+                    ProPurchaseView(isSheet: true)
+                }
             }
             .sheet(item: $childToEdit) { child in
                 EditChildView(child: child)
@@ -180,6 +188,7 @@ private let childEmojiOptions = ["🧒", "👦", "👧", "🧑", "🐣", "🌟",
 struct AddChildView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(ProPurchaseStore.self) private var proPurchaseStore
 
     let onSave: (() -> Void)?
 
@@ -187,6 +196,8 @@ struct AddChildView: View {
     @State private var birthDate: Date = Calendar.current.date(byAdding: .year, value: -3, to: Date()) ?? Date()
     @State private var hasBirthDate: Bool = false
     @State private var avatarEmoji: String = "🧒"
+    @State private var showPurchase = false
+    @State private var showCountError = false
 
     var body: some View {
         NavigationStack {
@@ -209,6 +220,12 @@ struct AddChildView: View {
                 }
             }
             .navigationTitle("添加儿童")
+            .sheet(isPresented: $showPurchase) {
+                ProPurchaseView(isSheet: true)
+            }
+            .alert("无法读取儿童档案，请稍后重试", isPresented: $showCountError) {
+                Button("好", role: .cancel) {}
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -223,6 +240,16 @@ struct AddChildView: View {
     }
 
     private func save() {
+        // 档案可能在填写期间同步到本机，保存前重新检查。
+        guard let count = try? modelContext.fetchCount(FetchDescriptor<Child>()) else {
+            showCountError = true
+            return
+        }
+        guard proPurchaseStore.canAddChild(existingCount: count) else {
+            showPurchase = true
+            return
+        }
+
         let child = Child(
             name: name.trimmingCharacters(in: .whitespaces),
             birthDate: hasBirthDate ? birthDate : nil,

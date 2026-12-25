@@ -3,6 +3,7 @@ import StoreKit
 
 enum ProFeature: Hashable {
     case historicalTrends
+    case multipleChildren
 }
 
 enum ProPlan: String, CaseIterable {
@@ -21,7 +22,7 @@ enum ProPlan: String, CaseIterable {
         self == .lifetime || Self.currentFeatures.contains(feature)
     }
 
-    private static let currentFeatures: Set<ProFeature> = [.historicalTrends]
+    private static let currentFeatures: Set<ProFeature> = [.historicalTrends, .multipleChildren]
 }
 
 @MainActor
@@ -54,6 +55,10 @@ final class ProPurchaseStore {
 
     func hasAccess(to feature: ProFeature) -> Bool {
         activePlan?.includes(feature) == true
+    }
+
+    func canAddChild(existingCount: Int) -> Bool {
+        existingCount == 0 || hasAccess(to: .multipleChildren)
     }
 
     func canBuy(_ plan: ProPlan) -> Bool {

@@ -26,6 +26,7 @@ struct ProPurchaseView: View {
     private var purchaseForm: some View {
         Form {
             Section("两档均包含") {
+                Label("多儿童档案（免费版限 1 个）", systemImage: "person.2.fill")
                 Label("发烧间隔趋势", systemImage: "chart.line.uptrend.xyaxis")
                 Label("季节趋势", systemImage: "chart.bar.xaxis")
             }
