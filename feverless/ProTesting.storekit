@@ -1,6 +1,18 @@
 {
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
   "identifier" : "AC106F2B",
-  "nonRenewingSubscriptions" : [],
+  "nonRenewingSubscriptions" : [
+
+  ],
   "products" : [
     {
       "displayPrice" : "19.90",
@@ -10,7 +22,7 @@
         {
           "description" : "买断现有付费功能，包括发烧间隔趋势和季节趋势。",
           "displayName" : "Feverless Pro 现有功能版",
-          "locale" : "zh_CN"
+          "locale" : "zh_Hans"
         },
         {
           "description" : "Unlock the existing fever interval and seasonal trends.",
@@ -30,7 +42,7 @@
         {
           "description" : "买断现有及未来新增的全部付费功能。",
           "displayName" : "Feverless Pro 全功能版",
-          "locale" : "zh_CN"
+          "locale" : "zh_Hans"
         },
         {
           "description" : "Unlock all current and future paid features.",
@@ -44,13 +56,30 @@
     }
   ],
   "settings" : {
-    "_locale" : "zh_CN",
+    "_askToBuyEnabled" : false,
+    "_billingGracePeriodEnabled" : false,
+    "_billingIssuesEnabled" : false,
+    "_disableDialogs" : false,
+    "_failTransactionsEnabled" : false,
+    "_locale" : "zh_Hans",
+    "_renewalBillingIssuesEnabled" : false,
     "_storefront" : "CHN",
-    "_storeKitErrors" : []
+    "_storeKitErrors" : [
+
+    ],
+    "_timeRate" : 0
   },
-  "subscriptionGroups" : [],
+  "subscriptionBundleGroups" : [
+
+  ],
+  "subscriptionGroups" : [
+
+  ],
+  "subscriptionSuiteGroups" : [
+
+  ],
   "version" : {
-    "major" : 4,
-    "minor" : 0
+    "major" : 6,
+    "minor" : 3
   }
 }
