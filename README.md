@@ -3,6 +3,7 @@
   <h1>Feverless</h1>
   <p><strong>凌晨三点，也能从容记录孩子的发烧。</strong></p>
   <p>A simple, native iOS fever and medication journal for parents.</p>
+  <p><a href="https://apps.apple.com/us/app/feverless/id6851421027"><strong>在 App Store 下载 · Download on the App Store</strong></a></p>
   <p>
     <img alt="iOS 26+" src="https://img.shields.io/badge/iOS-26%2B-blue?logo=apple">
     <img alt="SwiftUI" src="https://img.shields.io/badge/SwiftUI-native-orange?logo=swift">
